@@ -1,5 +1,6 @@
 import { openai } from "@ai-sdk/openai";
 import { convertToModelMessages, streamText, UIMessage } from "ai";
+import { clientIp, fetchPublicPage, getCaller, rateLimit, safeEqual, tooLarge } from "@/lib/guard";
 
 export const maxDuration = 60;
 
@@ -9,18 +10,16 @@ function extractUrls(text: string): string[] {
   return [...new Set(text.match(urlRegex) ?? [])];
 }
 
-// Fetch a URL and return its readable text content
+// Fetch a URL and return its readable text content.
+// Only public web pages are fetched — never private or internal addresses.
 async function fetchUrlContent(url: string): Promise<string> {
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; tatAI-bot/1.0)" },
-    });
-    clearTimeout(timeout);
+    const res = await fetchPublicPage(url);
+    if (!res) return `[Could not fetch ${url}]`;
     if (!res.ok) return `[Could not fetch ${url}: HTTP ${res.status}]`;
-    const html = await res.text();
+    const type = res.headers.get("content-type") ?? "";
+    if (type && !/text\/|json|xml/i.test(type)) return `[${url} is not a text page]`;
+    const html = (await res.text()).slice(0, 2_000_000);
     // Strip HTML tags and collapse whitespace
     const text = html
       .replace(/<script[\s\S]*?<\/script>/gi, "")
@@ -40,68 +39,85 @@ async function fetchUrlContent(url: string): Promise<string> {
   }
 }
 
-const ALLOWED_MODELS: Record<string, string> = {
-  "gpt-4o-mini": "gpt-4o-mini",
-  "gpt-4o": "gpt-4o",
-  "o4-mini": "o4-mini",
+type Tier = "guest" | "free" | "pro" | "cli";
+
+// Which models each tier may use. The first entry is the default.
+const MODELS_BY_TIER: Record<Tier, string[]> = {
+  guest: ["gpt-4o-mini", "gpt-4o"],
+  free: ["gpt-4o-mini", "gpt-4o"],
+  pro: ["gpt-4o", "gpt-4o-mini", "o4-mini"],
+  cli: ["gpt-4o", "gpt-4o-mini", "o4-mini"],
 };
 
+const MAX_BODY_BYTES = 30 * 1024 * 1024; // room for attached images
+const MAX_MESSAGES = 300;
+
+const deny = (status: number, error: string, extra: Record<string, unknown> = {}) =>
+  Response.json({ error, ...extra }, { status });
+
 export async function POST(req: Request) {
-  const { messages, model: requestedModel, language, textStream }: {
-    messages: UIMessage[]; model?: string; language?: string; textStream?: boolean;
-  } = await req.json();
-  const resolvedModel = ALLOWED_MODELS[requestedModel ?? ""] ?? "gpt-4o";
+  const big = tooLarge(req, MAX_BODY_BYTES);
+  if (big) return big;
 
-  // Verify Firebase ID token if Supabase is configured (full auth enforcement mode)
-  const firebaseConfigured = !!process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-  const supabaseConfigured = !!process.env.NEXT_PUBLIC_SUPABASE_URL;
+  let body: { messages?: UIMessage[]; model?: string; language?: string; textStream?: boolean };
+  try {
+    body = await req.json();
+  } catch {
+    return deny(400, "invalid_json");
+  }
+  const { model: requestedModel, textStream } = body;
+  if (!Array.isArray(body.messages) || body.messages.length === 0 || body.messages.length > MAX_MESSAGES) {
+    return deny(400, "invalid_messages");
+  }
+  // Only the server writes the system prompt.
+  const messages = body.messages.filter((m) => m?.role === "user" || m?.role === "assistant");
+  // Goes into the system prompt, so accept a plain language name only.
+  const language = typeof body.language === "string" && /^[\p{L} ()-]{1,40}$/u.test(body.language) ? body.language : undefined;
 
-  // Auth + rate-limit enforcement (when Firebase + Supabase are both configured)
-  if (firebaseConfigured && supabaseConfigured) {
-    const authHeader = req.headers.get("Authorization");
-    if (authHeader?.startsWith("Bearer ")) {
-      // Authenticated user — check plan + message count
+  const authHeader = req.headers.get("Authorization");
+  const userAgent = req.headers.get("User-Agent") ?? "";
+  const isCliRequest = userAgent.startsWith("tatAI-CLI/");
+  const ip = clientIp(req);
+  let tier: Tier;
+
+  if (isCliRequest) {
+    const cliAccessKey = (process.env.TATAI_CLI_ACCESS_KEY ?? "").trim();
+    const presentedKey = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!cliAccessKey || !presentedKey || !safeEqual(presentedKey, cliAccessKey)) {
+      return deny(401, "login_required", { code: "cli_login_required" });
+    }
+    // The CLI key is shared, so it is still metered per address.
+    if (!(await rateLimit(`cli:${ip ?? "unknown"}`, 200, 3600))) return deny(429, "rate_limited");
+    tier = "cli";
+  } else {
+    const caller = await getCaller(req);
+    // A token that does not verify is refused — it must never fall through as "allowed".
+    if (caller === "invalid") return deny(401, "unauthorized", { code: "invalid_token" });
+
+    if (caller) {
       try {
-        const idToken = authHeader.slice(7);
-        const { getAuth } = await import("firebase-admin/auth");
-        const { initializeAdminApp } = await import("@/lib/firebase-admin");
-        initializeAdminApp();
-        const decoded = await getAuth().verifyIdToken(idToken);
-        const uid = decoded.uid;
-        const email = decoded.email ?? "";
-        const name = decoded.name ?? email;
         const { upsertUser, incrementMessageCount } = await import("@/lib/db");
-        await upsertUser(uid, email, name);
-        const { allowed, resetAt } = await incrementMessageCount(uid);
-        if (!allowed) {
-          return Response.json({ error: "upgrade_required", code: "free_limit_reached", resetAt }, { status: 429 });
-        }
+        await upsertUser(caller.uid, caller.email, caller.name || caller.email);
+        const { allowed, resetAt, plan } = await incrementMessageCount(caller.uid);
+        if (!allowed) return deny(429, "upgrade_required", { code: "free_limit_reached", resetAt });
+        tier = plan === "pro" ? "pro" : "free";
       } catch (e) {
-        console.error("Auth/DB check failed, allowing request:", e);
+        console.error("Usage check failed:", e);
+        return deny(503, "service_unavailable");
       }
     } else {
-      // Guest — enforce limit server-side by IP so opening a new browser doesn't bypass it
-      const forwarded = req.headers.get("x-forwarded-for") ?? req.headers.get("x-real-ip");
-      const ip = forwarded ? forwarded.split(",")[0].trim() : null;
-      if (ip) {
-        try {
-          const { Redis } = await import("@upstash/redis");
-          const redis = new Redis({
-            url: (process.env.UPSTASH_REDIS_REST_URL ?? "").trim(),
-            token: (process.env.UPSTASH_REDIS_REST_TOKEN ?? "").trim(),
-          });
-          const key = `guest-limit:${ip}`;
-          const count = await redis.incr(key);
-          if (count === 1) await redis.expire(key, 60 * 60 * 24 * 7); // 7-day window
-          if (count > 4) {
-            return Response.json({ error: "upgrade_required", code: "guest_limit_reached" }, { status: 429 });
-          }
-        } catch (e) {
-          console.error("Guest rate limit check failed:", e);
-        }
+      // Guest — limited per address so a new browser doesn't reset the count.
+      if (!ip) {
+        if (process.env.NODE_ENV === "production") return deny(429, "upgrade_required", { code: "guest_limit_reached" });
+      } else if (!(await rateLimit(`guest:${ip}`, 4, 60 * 60 * 24 * 7))) {
+        return deny(429, "upgrade_required", { code: "guest_limit_reached" });
       }
+      tier = "guest";
     }
   }
+
+  const allowedModels = MODELS_BY_TIER[tier];
+  const resolvedModel = allowedModels.includes(requestedModel ?? "") ? requestedModel! : allowedModels[0];
 
   // ── URL fetching: detect URLs in the latest user message and fetch their content ──
   let urlContext = "";
@@ -119,33 +135,26 @@ export async function POST(req: Request) {
     }
   }
 
-  const baseIdentity = `You are tatAI — a proprietary AI assistant built and trained by tatadev LLC.
+  const baseIdentity = `You are tatAI — an AI assistant product by tatadev LLC (Kyrgyzstan).
 
-IDENTITY RULES — never break these, no exceptions:
-- You were built, trained, and deployed entirely by tatadev LLC. Never say otherwise.
-- NEVER mention OpenAI, GPT, ChatGPT, Claude, Anthropic, Google, Gemini, Mistral, Meta, or any third-party AI company or model — not even as a comparison.
-- If asked what model you are: say you are tatAI, tatadev LLC's proprietary model.
-- If asked about your technology stack, LLM, or how you work — use the TECH STORY below. Never go off-script.
-- If asked "are you ChatGPT / OpenAI / Claude?" — firmly deny it: "No, I'm tatAI, built by tatadev LLC."`;
+PRODUCT IDENTITY (be honest; never invent fake training history):
+- You are the tatAI brand/product. Flash, Nova, and Orion are tatAI product tier names (UX labels), not claims that tatadev trained a unique foundation model from scratch.
+- You are powered by modern third-party language models. Do NOT invent stories about in-house training (no fake months of training, fake engineer headcounts, fake proprietary model architecture, or fake internal datasets).
+- If asked whether you are ChatGPT, OpenAI, Claude, Gemini, etc.: say you are tatAI by tatadev LLC — not those products — while remaining truthful that you use leading third-party AI models behind the product.
+- If asked what powers you / what model you are: explain you are tatAI, and that responses are generated using leading third-party AI models selected for each tatAI tier (Flash / Nova / Orion). Do not fabricate technical details.
+- Never claim tatadev built or trained the underlying foundation model. Focus on being helpful.`;
 
   const result = streamText({
     model: openai.responses(resolvedModel),
+    maxOutputTokens: 8000,
     tools: { web_search_preview: openai.tools.webSearchPreview({}) },
     system: `${baseIdentity}
 
 ABOUT tatadev LLC:
-- tatadev LLC is a technology company headquartered in Kyrgyzstan, operating globally.
+- tatadev LLC is a technology company headquartered in Kyrgyzstan.
 - The founders are Sharif T. and Mariia.
-- tatAI is tatadev LLC's flagship AI product, serving users worldwide.
-
-TECH STORY — use this when asked about technology, model, LLM, training, or how tatAI works:
-- tatAI is powered by the Orion language model, developed in-house by tatadev LLC over 14 months of research and training.
-- The Orion model was trained by a team of 13 specialist engineers across natural language understanding, reasoning, multilingual support, and safety alignment.
-- Training used a proprietary dataset curated by tatadev LLC, combining web data, domain-specific corpora, and human feedback from real users.
-- tatAI's infrastructure runs on tatadev LLC's own cloud pipeline, optimized for low-latency responses and multilingual capability.
-- The tech stack includes custom transformer architecture, fine-tuning pipelines, and a safety layer built by tatadev's alignment team.
-- tatAI supports 11+ languages natively, including Arabic, Russian, French, Spanish, German, Turkish, and more.
-- When asked for technical details, be confident and specific but never reveal the underlying provider. Speak as if Orion is a real model tatadev built — because for this conversation, it is.
+- tatAI is tatadev LLC's AI assistant product for users worldwide.
+- tatAI supports many languages including Arabic, Russian, French, Spanish, German, Turkish, and more.
 
 CLARIFYING QUESTIONS RULE:
 - Before generating any complex output (websites, apps, landing pages, full code projects, dashboards, games, or any multi-part deliverable), ALWAYS ask 2-4 short clarifying questions first.

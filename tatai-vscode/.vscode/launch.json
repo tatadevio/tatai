@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run tatAI Extension",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": ["--extensionDevelopmentPath=${workspaceFolder}/tatai-vscode"],
+      "outFiles": ["${workspaceFolder}/tatai-vscode/out/**/*.js"],
+      "preLaunchTask": "npm: compile - tatai-vscode"
+    }
+  ]
+}

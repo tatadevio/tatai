@@ -1,12 +1,16 @@
 import { NextRequest } from "next/server";
 import { getRedis } from "@/lib/redis";
+import { clientIp, rateLimit } from "@/lib/guard";
 
 export async function POST(req: NextRequest) {
   const redis = getRedis();
   if (!redis) return Response.json({ ok: false });
 
-  const { sessionId, path } = await req.json().catch(() => ({ sessionId: null, path: "/" }));
+  const body = await req.json().catch(() => null);
+  const sessionId = typeof body?.sessionId === "string" && /^[\w-]{6,64}$/.test(body.sessionId) ? body.sessionId : null;
+  const path = typeof body?.path === "string" ? body.path.slice(0, 200) : "/";
   if (!sessionId) return Response.json({ ok: false });
+  if (!(await rateLimit(`ping:${clientIp(req) ?? "unknown"}`, 600, 3600))) return Response.json({ ok: false }, { status: 429 });
 
   const now = Date.now();
   const todayKey = `visitors:daily:${new Date().toISOString().slice(0, 10)}`;

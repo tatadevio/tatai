@@ -39,3 +39,23 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# tatAI Code IDE desktop build artifacts
+/tatai-ide/node_modules
+/tatai-ide/dist
+
+# never commit / bundle provider keys
+/tatai-ide/resources/*.env
+
+# dependencies and build output of the sub-projects
+node_modules/
+/tatai-vscode/out
+/tatai-ide/ui-dist
+
+# release archives are too large for git (GitHub rejects files over 100 MB)
+/public/downloads/*.zip
+
+# local tool state
+.claude/settings.local.json
+.firebase/
+*.code-workspace

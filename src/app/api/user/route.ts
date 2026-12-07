@@ -1,22 +1,11 @@
 import { getUser, upsertUser } from "@/lib/db";
-
-async function getFirebaseUid(req: Request): Promise<string | null> {
-  const authHeader = req.headers.get("Authorization");
-  if (!authHeader?.startsWith("Bearer ")) return null;
-  try {
-    const { getAuth } = await import("firebase-admin/auth");
-    const { initializeAdminApp } = await import("@/lib/firebase-admin");
-    initializeAdminApp();
-    const decoded = await getAuth().verifyIdToken(authHeader.slice(7));
-    return decoded.uid;
-  } catch { return null; }
-}
+import { getCaller } from "@/lib/guard";
 
 export async function GET(req: Request) {
-  const uid = await getFirebaseUid(req);
-  if (!uid) return new Response("Unauthorized", { status: 401 });
+  const caller = await getCaller(req);
+  if (!caller || caller === "invalid") return new Response("Unauthorized", { status: 401 });
 
-  const user = await getUser(uid);
+  const user = await getUser(caller.uid);
   return Response.json(user);
 }
 
@@ -28,12 +17,14 @@ function detectPlatform(req: Request): "android" | "ios" | "web" {
 }
 
 export async function POST(req: Request) {
-  const uid = await getFirebaseUid(req);
-  if (!uid) return new Response("Unauthorized", { status: 401 });
+  const caller = await getCaller(req);
+  if (!caller || caller === "invalid") return new Response("Unauthorized", { status: 401 });
 
-  const { email, name } = await req.json();
-  const platform = detectPlatform(req);
-  await upsertUser(uid, email ?? "", name ?? "", platform);
-  const user = await getUser(uid);
+  // Email comes from the verified sign-in. The display name may be supplied once
+  // by email sign-ups, whose token carries no name yet.
+  const body = await req.json().catch(() => ({}));
+  const name = caller.name || (typeof body?.name === "string" ? body.name.trim().slice(0, 120) : "");
+  await upsertUser(caller.uid, caller.email, name, detectPlatform(req));
+  const user = await getUser(caller.uid);
   return Response.json(user);
 }

@@ -18,6 +18,11 @@ export function WelcomeGate() {
 
   useEffect(() => {
     if (loading) return;
+    // Don't interrupt the Code IDE workspace
+    if (typeof window !== "undefined" && window.location.pathname.startsWith("/ide")) {
+      setVisible(false);
+      return;
+    }
     if (user) {
       // User just logged in (e.g. via Google redirect) — hide gate and mark seen
       localStorage.setItem(SEEN_KEY, "1");
@@ -63,7 +68,7 @@ export function WelcomeGate() {
       />
 
       {/* Card */}
-      <div className="relative w-full sm:max-w-[400px] bg-white dark:bg-[#1a1a1a] rounded-t-3xl sm:rounded-2xl shadow-2xl border-t sm:border border-neutral-200 dark:border-white/[0.08] overflow-hidden animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-300">
+      <div className="relative w-full sm:max-w-[400px] bg-white dark:bg-ink-850 rounded-t-3xl sm:rounded-2xl shadow-2xl border-t sm:border border-neutral-200 dark:border-white/[0.08] overflow-hidden animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-300">
         {/* Mobile drag handle */}
         <div className="flex justify-center pt-3 pb-1 sm:hidden">
           <div className="w-10 h-1 rounded-full bg-neutral-300 dark:bg-white/20" />

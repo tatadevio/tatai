@@ -1,0 +1,8 @@
+node_modules/
+dist/
+ui-dist/
+.env
+.env.*
+resources/max.env
+*.log
+.DS_Store

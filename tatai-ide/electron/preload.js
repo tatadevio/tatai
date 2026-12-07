@@ -1,0 +1,55 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+function on(channel, cb) {
+  const handler = (_e, data) => cb(data);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
+
+contextBridge.exposeInMainWorld("tataiIde", {
+  platform: process.platform,
+  isDesktop: true,
+  openFolder: () => ipcRenderer.invoke("ide:openFolder"),
+  openPath: (payload) => ipcRenderer.invoke("ide:openPath", payload),
+  pickFolder: () => ipcRenderer.invoke("ide:pickFolder"),
+  cloneRepo: (payload) => ipcRenderer.invoke("ide:cloneRepo", payload),
+  saveFile: (payload) => ipcRenderer.invoke("ide:saveFile", payload),
+  createFile: (payload) => ipcRenderer.invoke("ide:createFile", payload),
+  readFile: (payload) => ipcRenderer.invoke("ide:readFile", payload),
+  runFile: (payload) => ipcRenderer.invoke("ide:runFile", payload),
+  gitInfo: (payload) => ipcRenderer.invoke("ide:gitInfo", payload),
+  searchText: (payload) => ipcRenderer.invoke("ide:searchText", payload),
+  findSymbol: (payload) => ipcRenderer.invoke("ide:findSymbol", payload),
+  startShell: (payload) => ipcRenderer.invoke("ide:startShell", payload),
+  startSsh: (payload) => ipcRenderer.invoke("ide:startSsh", payload),
+  termWrite: (payload) => ipcRenderer.invoke("ide:termWrite", payload),
+  termResize: (payload) => ipcRenderer.invoke("ide:termResize", payload),
+  termKill: (payload) => ipcRenderer.invoke("ide:termKill", payload),
+  openExternal: (payload) => ipcRenderer.invoke("ide:openExternal", payload),
+  agentRun: (payload) => ipcRenderer.invoke("ide:agentRun", payload),
+  agentToolLog: () => ipcRenderer.invoke("ide:agentToolLog"),
+  agentCancel: () => ipcRenderer.invoke("ide:agentCancel"),
+  complete: (payload) => ipcRenderer.invoke("ide:complete", payload),
+  agentApprove: (payload) => ipcRenderer.invoke("ide:agentApprove", payload),
+  ollamaStatus: () => ipcRenderer.invoke("ide:ollamaStatus"),
+  ollamaPull: (payload) => ipcRenderer.invoke("ide:ollamaPull", payload),
+  getMaxConfig: () => ipcRenderer.invoke("ide:getMaxConfig"),
+  setMaxConfig: (payload) => ipcRenderer.invoke("ide:setMaxConfig", payload),
+  listPendingEdits: () => ipcRenderer.invoke("ide:listPendingEdits"),
+  acceptEdit: (payload) => ipcRenderer.invoke("ide:acceptEdit", payload),
+  rejectEdit: (payload) => ipcRenderer.invoke("ide:rejectEdit", payload),
+  acceptAllEdits: (payload) => ipcRenderer.invoke("ide:acceptAllEdits", payload),
+  rejectAllEdits: (payload) => ipcRenderer.invoke("ide:rejectAllEdits", payload),
+  undoLastRun: (payload) => ipcRenderer.invoke("ide:undoLastRun", payload),
+  onTermData: (cb) => on("ide:term-data", cb),
+  onTermExit: (cb) => on("ide:term-exit", cb),
+  onAgentProgress: (cb) => on("ide:agent-progress", cb),
+  onAgentApproval: (cb) => on("ide:agent-approval", cb),
+  onOllamaPullProgress: (cb) => on("ide:ollama-pull-progress", cb),
+  onWorkspaceRefresh: (cb) => on("ide:workspace-refresh", cb),
+  onMenuOpenFolder: (cb) => on("ide:menu-open-folder", () => cb()),
+  onMenuSave: (cb) => on("ide:menu-save", () => cb()),
+  onMenuRun: (cb) => on("ide:menu-run", () => cb()),
+  onMenuTerminal: (cb) => on("ide:menu-terminal", () => cb()),
+  onMenuCommand: (cb) => on("ide:menu-command", cb),
+});

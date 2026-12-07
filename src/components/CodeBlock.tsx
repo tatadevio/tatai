@@ -42,13 +42,13 @@ export function CodeBlock({ children, lang }: CodeBlockProps) {
     <>
       <div className="my-4 rounded-xl overflow-hidden border border-neutral-200 dark:border-white/[0.08]">
         {/* Header */}
-        <div className="flex items-center justify-between bg-neutral-100 dark:bg-[#1e1e1e] px-4 py-2 border-b border-neutral-200 dark:border-white/[0.08]">
+        <div className="flex items-center justify-between bg-neutral-100 dark:bg-ink-850 px-4 py-2 border-b border-neutral-200 dark:border-white/[0.08]">
           <span className="text-xs font-mono font-medium text-neutral-500 dark:text-neutral-400">{lang || "code"}</span>
           <div className="flex items-center gap-1">
             {isHTML && (
               <button
                 onClick={() => setPreview(true)}
-                className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors"
+                className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors"
               >
                 <Eye className="w-3.5 h-3.5" />
                 Preview
@@ -72,7 +72,7 @@ export function CodeBlock({ children, lang }: CodeBlockProps) {
         </div>
 
         {/* Code */}
-        <pre className="bg-neutral-50 dark:bg-[#1a1a1a] px-4 py-4 overflow-x-auto text-[13px] leading-relaxed">
+        <pre className="bg-neutral-50 dark:bg-ink-850 px-4 py-4 overflow-x-auto text-[13px] leading-relaxed">
           <code className="font-mono text-neutral-800 dark:text-neutral-200 whitespace-pre">{children}</code>
         </pre>
       </div>
@@ -80,20 +80,24 @@ export function CodeBlock({ children, lang }: CodeBlockProps) {
       {/* Preview modal */}
       {preview && isHTML && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-5xl h-[85vh] bg-white dark:bg-[#1a1a1a] rounded-2xl overflow-hidden flex flex-col shadow-2xl border border-neutral-200 dark:border-white/[0.1]">
+          <div className="w-full max-w-5xl h-[85vh] bg-white dark:bg-ink-850 rounded-2xl overflow-hidden flex flex-col shadow-2xl border border-neutral-200 dark:border-white/[0.1]">
             {/* Modal header */}
-            <div className="flex items-center justify-between px-5 py-3 border-b border-neutral-200 dark:border-white/[0.08] bg-neutral-50 dark:bg-[#111]">
+            <div className="flex items-center justify-between px-5 py-3 border-b border-neutral-200 dark:border-white/[0.08] bg-neutral-50 dark:bg-ink-900">
               <div className="flex items-center gap-2">
-                <Eye className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <Eye className="w-4 h-4 text-brand-600 dark:text-brand-400" />
                 <span className="font-semibold text-sm text-neutral-800 dark:text-white">Live Preview</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => {
-                    const blob = new Blob([children], { type: "text/html" });
-                    window.open(URL.createObjectURL(blob), "_blank");
+                    // The new tab only hosts a sandboxed frame, so the generated page
+                    // cannot read this site's sign-in or storage.
+                    const escaped = children.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+                    const shell = `<!doctype html><meta charset="utf-8"><title>Preview</title><style>html,body,iframe{margin:0;border:0;width:100%;height:100%}</style><iframe sandbox="allow-scripts allow-forms allow-modals" srcdoc="${escaped}"></iframe>`;
+                    const blob = new Blob([shell], { type: "text/html" });
+                    window.open(URL.createObjectURL(blob), "_blank", "noopener");
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   Open in tab
@@ -117,7 +121,7 @@ export function CodeBlock({ children, lang }: CodeBlockProps) {
             <iframe
               srcDoc={children}
               className="flex-1 w-full border-0"
-              sandbox="allow-scripts allow-same-origin"
+              sandbox="allow-scripts allow-forms allow-modals"
               title="Preview"
             />
           </div>

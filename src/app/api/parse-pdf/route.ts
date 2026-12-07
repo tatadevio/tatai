@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { spendGuard, tooLarge } from "@/lib/guard";
 
 export const maxDuration = 30;
 
@@ -41,6 +42,10 @@ async function parseWithPdfjs(buffer: Buffer): Promise<{ text: string; pages: nu
 }
 
 export async function POST(req: NextRequest) {
+  // Refuse oversized uploads before reading them, and cap how often anyone can run the parser.
+  const refused = tooLarge(req, 21 * 1024 * 1024) ?? (await spendGuard(req, "pdf", { perUser: 60, perGuest: 10 }));
+  if (refused) return refused;
+
   try {
     const formData = await req.formData();
     const file = formData.get("file") as File | null;

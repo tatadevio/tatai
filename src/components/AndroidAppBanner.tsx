@@ -26,7 +26,7 @@ export function AndroidAppBanner() {
   if (!visible) return null;
 
   return (
-    <div className="fixed top-0 left-0 right-0 z-[9999] flex items-center gap-3 px-4 py-3 bg-white dark:bg-[#1a1a1a] border-b border-neutral-200 dark:border-neutral-800 shadow-sm">
+    <div className="fixed top-0 left-0 right-0 z-[9999] flex items-center gap-3 px-4 py-3 bg-white dark:bg-ink-850 border-b border-neutral-200 dark:border-neutral-800 shadow-sm">
       {/* App icon */}
       <div className="shrink-0 w-10 h-10 rounded-xl overflow-hidden bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center">
         <Image

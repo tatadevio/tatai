@@ -21,11 +21,21 @@ interface UserRow {
   disabled: boolean;
 }
 
+interface PaymentRow {
+  uid: string;
+  orderId: string;
+  email?: string;
+  name?: string;
+  amount?: string;
+  currency?: string;
+  createdAt?: string;
+}
+
 interface Stats {
   users: UserRow[];
   proCount: number;
   total: number;
-  payments: { uid: string; orderId: string }[];
+  payments: PaymentRow[];
 }
 
 interface LiveStats {
@@ -45,7 +55,7 @@ const PROVIDER_LABEL: Record<string, string> = {
 
 const PLATFORM_CONFIG = {
   android: { label: "Android", icon: Smartphone, cls: "bg-green-500/10 text-green-400 border-green-500/20" },
-  ios: { label: "iOS", icon: Apple, cls: "bg-blue-500/10 text-blue-400 border-blue-500/20" },
+  ios: { label: "iOS", icon: Apple, cls: "bg-brand-500/10 text-brand-400 border-brand-500/20" },
   web: { label: "Web", icon: Globe, cls: "bg-white/[0.06] text-white/40 border-white/[0.08]" },
 };
 
@@ -57,7 +67,7 @@ function DeleteModal({ user, onConfirm, onCancel, loading }: {
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="bg-[#141414] border border-white/[0.1] rounded-2xl p-6 w-full max-w-sm shadow-2xl">
+      <div className="bg-ink-900 border border-white/[0.1] rounded-2xl p-6 w-full max-w-sm shadow-2xl">
         <div className="flex items-center gap-3 mb-4">
           <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
             <AlertTriangle className="w-5 h-5 text-red-400" />
@@ -95,6 +105,56 @@ function DeleteModal({ user, onConfirm, onCancel, loading }: {
   );
 }
 
+function BulkDeleteModal({ users, onConfirm, onCancel, loading }: {
+  users: UserRow[];
+  onConfirm: () => void;
+  onCancel: () => void;
+  loading: boolean;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+      <div className="bg-ink-900 border border-white/[0.1] rounded-2xl p-6 w-full max-w-md shadow-2xl">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
+            <AlertTriangle className="w-5 h-5 text-red-400" />
+          </div>
+          <div>
+            <p className="text-white font-semibold text-sm">Delete {users.length} Users</p>
+            <p className="text-white/40 text-xs">This action cannot be undone</p>
+          </div>
+          <button onClick={onCancel} className="ml-auto text-white/30 hover:text-white/60">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="max-h-48 overflow-y-auto bg-white/[0.04] border border-white/[0.06] rounded-xl p-2 mb-5 space-y-1">
+          {users.map((user) => (
+            <div key={user.uid} className="px-2 py-1.5 rounded-lg">
+              <p className="text-white text-sm font-medium truncate">{user.name || "—"}</p>
+              <p className="text-white/40 text-xs truncate">{user.email || user.uid}</p>
+            </div>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={onCancel}
+            className="flex-1 py-2.5 rounded-xl border border-white/[0.1] text-white/50 hover:text-white text-sm transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={onConfirm}
+            disabled={loading}
+            className="flex-1 py-2.5 rounded-xl bg-red-500 hover:bg-red-600 text-white text-sm font-semibold transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+          >
+            {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+            Delete All
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function AdminPage() {
   const router = useRouter();
   const [password, setPassword] = useState("");
@@ -106,7 +166,9 @@ export default function AdminPage() {
   const [live, setLive] = useState<LiveStats | null>(null);
   const [tab, setTab] = useState<"overview" | "users" | "payments">("overview");
   const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
+  const [selectedUids, setSelectedUids] = useState<Set<string>>(new Set());
   const [platformFilter, setPlatformFilter] = useState<"all" | "web" | "android" | "ios">("all");
   const liveRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -119,9 +181,12 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (!stats) return;
-    fetchLive();
-    liveRef.current = setInterval(fetchLive, 15_000);
-    return () => { if (liveRef.current) clearInterval(liveRef.current); };
+    const initialFetch = setTimeout(() => { void fetchLive(); }, 0);
+    liveRef.current = setInterval(() => { void fetchLive(); }, 15_000);
+    return () => {
+      clearTimeout(initialFetch);
+      if (liveRef.current) clearInterval(liveRef.current);
+    };
   }, [stats]);
 
   async function handleLogin(e: React.FormEvent) {
@@ -167,16 +232,23 @@ export default function AdminPage() {
         body: JSON.stringify({ password, uid: deleteTarget.uid }),
       });
       if (res.ok) {
+        const data: { deletedUids?: string[] } = await res.json();
+        const deletedUids = data.deletedUids?.length ? data.deletedUids : [deleteTarget.uid];
         setStats((prev) =>
           prev
             ? {
                 ...prev,
-                users: prev.users.filter((u) => u.uid !== deleteTarget.uid),
-                total: prev.total - 1,
-                proCount: deleteTarget.plan === "pro" ? prev.proCount - 1 : prev.proCount,
+                users: prev.users.filter((u) => !deletedUids.includes(u.uid)),
+                total: Math.max(0, prev.total - deletedUids.length),
+                proCount: Math.max(0, prev.proCount - prev.users.filter((u) => deletedUids.includes(u.uid) && u.plan === "pro").length),
               }
             : prev
         );
+        setSelectedUids((prev) => {
+          const next = new Set(prev);
+          deletedUids.forEach((deletedUid) => next.delete(deletedUid));
+          return next;
+        });
       }
     } finally {
       setDeleteLoading(false);
@@ -184,13 +256,48 @@ export default function AdminPage() {
     }
   }
 
+  async function confirmBulkDelete() {
+    const uids = Array.from(selectedUids);
+    if (uids.length === 0) return;
+    setDeleteLoading(true);
+    try {
+      const res = await fetch("/api/admin/delete-user", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password, uids }),
+      });
+      if (res.ok) {
+        const data: { deletedUids?: string[] } = await res.json();
+        const deletedUids = data.deletedUids?.length ? data.deletedUids : uids;
+        setStats((prev) =>
+          prev
+            ? {
+                ...prev,
+                users: prev.users.filter((u) => !deletedUids.includes(u.uid)),
+                total: Math.max(0, prev.total - deletedUids.length),
+                proCount: Math.max(0, prev.proCount - prev.users.filter((u) => deletedUids.includes(u.uid) && u.plan === "pro").length),
+              }
+            : prev
+        );
+        setSelectedUids((prev) => {
+          const next = new Set(prev);
+          deletedUids.forEach((deletedUid) => next.delete(deletedUid));
+          return next;
+        });
+      }
+    } finally {
+      setDeleteLoading(false);
+      setBulkDeleteOpen(false);
+    }
+  }
+
   // ── Login screen ──────────────────────────────────────────────────────────
   if (!stats) {
     return (
-      <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center p-4">
+      <div className="min-h-screen bg-ink-950 flex items-center justify-center p-4">
         <div className="w-full max-w-sm">
           <div className="flex items-center justify-center gap-2.5 mb-8">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-violet-500/30">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center shadow-lg shadow-brand-500/30">
               <Shield className="w-5 h-5 text-white" />
             </div>
             <span className="text-white font-bold text-xl tracking-tight">tatAI Admin</span>
@@ -204,7 +311,7 @@ export default function AdminPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your secret password"
-                  className="w-full bg-white/[0.06] border border-white/[0.1] rounded-xl px-4 py-3 text-white text-sm placeholder:text-white/25 focus:outline-none focus:border-violet-500/60 pr-11"
+                  className="w-full bg-white/[0.06] border border-white/[0.1] rounded-xl px-4 py-3 text-white text-sm placeholder:text-white/25 focus:outline-none focus:border-brand-500/60 pr-11"
                   autoFocus
                 />
                 <button
@@ -220,7 +327,7 @@ export default function AdminPage() {
             <button
               type="submit"
               disabled={loading || !password}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-brand-600 to-brand-600 text-white text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Shield className="w-4 h-4" />}
               {loading ? "Verifying…" : "Enter Dashboard"}
@@ -236,7 +343,7 @@ export default function AdminPage() {
 
   // ── Dashboard ─────────────────────────────────────────────────────────────
   const freeCount = stats.total - stats.proCount;
-  const revenue = stats.proCount * 9.99;
+  const revenue = stats.payments.reduce((sum, p) => sum + parseFloat(p.amount ?? "9.99"), 0);
   const conversionRate = stats.total > 0 ? ((stats.proCount / stats.total) * 100).toFixed(1) : "0";
 
   const webCount = stats.users.filter((u) => (u.platform ?? "web") === "web").length;
@@ -250,6 +357,29 @@ export default function AdminPage() {
     const matchPlatform = platformFilter === "all" || (u.platform ?? "web") === platformFilter;
     return matchSearch && matchPlatform;
   });
+  const filteredUids = filtered.map((u) => u.uid);
+  const selectedUsers = stats.users.filter((u) => selectedUids.has(u.uid));
+  const selectedVisibleCount = filteredUids.filter((uid) => selectedUids.has(uid)).length;
+  const allVisibleSelected = filtered.length > 0 && selectedVisibleCount === filtered.length;
+  const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
+
+  function toggleUserSelection(uid: string) {
+    setSelectedUids((prev) => {
+      const next = new Set(prev);
+      if (next.has(uid)) next.delete(uid);
+      else next.add(uid);
+      return next;
+    });
+  }
+
+  function toggleVisibleSelection() {
+    setSelectedUids((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) filteredUids.forEach((uid) => next.delete(uid));
+      else filteredUids.forEach((uid) => next.add(uid));
+      return next;
+    });
+  }
 
   return (
     <>
@@ -261,16 +391,24 @@ export default function AdminPage() {
           loading={deleteLoading}
         />
       )}
+      {bulkDeleteOpen && selectedUsers.length > 0 && (
+        <BulkDeleteModal
+          users={selectedUsers}
+          onConfirm={confirmBulkDelete}
+          onCancel={() => setBulkDeleteOpen(false)}
+          loading={deleteLoading}
+        />
+      )}
 
-      <div className="min-h-screen bg-[#0a0a0a] text-white">
+      <div className="min-h-screen bg-ink-950 text-white">
         {/* Header */}
-        <header className="sticky top-0 z-10 flex items-center justify-between px-6 py-4 border-b border-white/[0.06] bg-[#0a0a0a]/95 backdrop-blur">
+        <header className="sticky top-0 z-10 flex items-center justify-between px-6 py-4 border-b border-white/[0.06] bg-ink-950/95 backdrop-blur">
           <div className="flex items-center gap-3">
             <button onClick={() => router.push("/")} className="text-white/30 hover:text-white/70 transition-colors">
               <ArrowLeft className="w-4 h-4" />
             </button>
             <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-violet-500 to-indigo-600 flex items-center justify-center">
+              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center">
                 <Shield className="w-3.5 h-3.5 text-white" />
               </div>
               <span className="font-bold text-white tracking-tight">tatAI Admin</span>
@@ -350,21 +488,21 @@ export default function AdminPage() {
                   <div className="bg-white/[0.03] border border-white/[0.08] rounded-2xl p-5">
                     <div className="flex items-center justify-between mb-3">
                       <p className="text-white/40 text-xs font-medium">Today&apos;s Visitors</p>
-                      <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center">
+                      <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-brand-600 flex items-center justify-center">
                         <Calendar className="w-3.5 h-3.5 text-white" />
                       </div>
                     </div>
-                    <p className="text-4xl font-bold bg-gradient-to-r from-sky-400 to-blue-500 bg-clip-text text-transparent">{live.today}</p>
+                    <p className="text-4xl font-bold bg-gradient-to-r from-sky-400 to-brand-500 bg-clip-text text-transparent">{live.today}</p>
                     <p className="text-white/25 text-xs mt-1">unique sessions today</p>
                   </div>
                   <div className="bg-white/[0.03] border border-white/[0.08] rounded-2xl p-5 col-span-2 sm:col-span-1">
                     <div className="flex items-center justify-between mb-3">
                       <p className="text-white/40 text-xs font-medium">Page Views Today</p>
-                      <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center">
+                      <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center">
                         <BarChart2 className="w-3.5 h-3.5 text-white" />
                       </div>
                     </div>
-                    <p className="text-4xl font-bold bg-gradient-to-r from-violet-400 to-purple-500 bg-clip-text text-transparent">{live.pageviews ?? 0}</p>
+                    <p className="text-4xl font-bold bg-gradient-to-r from-brand-400 to-brand-500 bg-clip-text text-transparent">{live.pageviews ?? 0}</p>
                     <p className="text-white/25 text-xs mt-1">total pings today</p>
                   </div>
                 </div>
@@ -404,7 +542,7 @@ export default function AdminPage() {
               {/* Stats Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[
-                  { label: "Total Users", value: stats.total, icon: Users, color: "from-violet-500 to-indigo-500" },
+                  { label: "Total Users", value: stats.total, icon: Users, color: "from-brand-500 to-brand-500" },
                   { label: "Pro Users", value: stats.proCount, icon: Crown, color: "from-yellow-500 to-orange-500" },
                   { label: "Free Users", value: freeCount, icon: Zap, color: "from-green-500 to-teal-500" },
                   { label: "Est. Revenue", value: `$${revenue.toFixed(2)}`, icon: DollarSign, color: "from-pink-500 to-rose-500" },
@@ -426,7 +564,7 @@ export default function AdminPage() {
                 {[
                   { label: "Web Users", value: webCount, icon: Globe, color: "from-slate-400 to-slate-500" },
                   { label: "Android Users", value: androidCount, icon: Smartphone, color: "from-green-500 to-emerald-500" },
-                  { label: "iOS Users", value: iosCount, icon: Apple, color: "from-blue-500 to-sky-500" },
+                  { label: "iOS Users", value: iosCount, icon: Apple, color: "from-brand-500 to-sky-500" },
                 ].map((s) => (
                   <div key={s.label} className="bg-white/[0.03] border border-white/[0.08] rounded-2xl p-5">
                     <div className="flex items-center justify-between mb-3">
@@ -444,7 +582,7 @@ export default function AdminPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="bg-white/[0.03] border border-white/[0.08] rounded-2xl p-5">
                   <div className="flex items-center gap-2 mb-2">
-                    <TrendingUp className="w-4 h-4 text-violet-400" />
+                    <TrendingUp className="w-4 h-4 text-brand-400" />
                     <p className="text-white/40 text-xs font-medium">Conversion Rate</p>
                   </div>
                   <p className="text-3xl font-bold text-white">{conversionRate}%</p>
@@ -452,7 +590,7 @@ export default function AdminPage() {
                 </div>
                 <div className="bg-white/[0.03] border border-white/[0.08] rounded-2xl p-5">
                   <div className="flex items-center gap-2 mb-2">
-                    <BarChart2 className="w-4 h-4 text-blue-400" />
+                    <BarChart2 className="w-4 h-4 text-brand-400" />
                     <p className="text-white/40 text-xs font-medium">Payments Recorded</p>
                   </div>
                   <p className="text-3xl font-bold text-white">{stats.payments.length}</p>
@@ -467,9 +605,29 @@ export default function AdminPage() {
             <div className="bg-white/[0.03] border border-white/[0.08] rounded-2xl overflow-hidden">
               {/* Toolbar */}
               <div className="px-5 py-4 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-semibold text-white text-sm">
-                  All Users <span className="text-white/30 font-normal">({filtered.length})</span>
-                </h2>
+                <div className="flex items-center gap-3">
+                  <h2 className="font-semibold text-white text-sm">
+                    All Users <span className="text-white/30 font-normal">({filtered.length})</span>
+                  </h2>
+                  {selectedUids.size > 0 && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-white/40">{selectedUids.size} selected</span>
+                      <button
+                        onClick={() => setBulkDeleteOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-300 hover:bg-red-500/20 text-xs font-medium transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete selected
+                      </button>
+                      <button
+                        onClick={() => setSelectedUids(new Set())}
+                        className="px-2.5 py-1.5 rounded-lg border border-white/[0.08] text-white/40 hover:text-white/70 text-xs transition-colors"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   {/* Platform filter */}
                   <div className="flex items-center gap-1 bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
@@ -489,7 +647,7 @@ export default function AdminPage() {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search by name or email…"
-                    className="bg-white/[0.05] border border-white/[0.08] rounded-xl px-3 py-1.5 text-sm text-white placeholder:text-white/25 focus:outline-none focus:border-violet-500/50 w-48"
+                    className="bg-white/[0.05] border border-white/[0.08] rounded-xl px-3 py-1.5 text-sm text-white placeholder:text-white/25 focus:outline-none focus:border-brand-500/50 w-48"
                   />
                 </div>
               </div>
@@ -498,6 +656,17 @@ export default function AdminPage() {
                 <table className="w-full">
                   <thead>
                     <tr className="border-b border-white/[0.05]">
+                      <th className="px-5 py-3 text-left w-12">
+                        <input
+                          type="checkbox"
+                          checked={allVisibleSelected}
+                          ref={(el) => { if (el) el.indeterminate = someVisibleSelected; }}
+                          onChange={toggleVisibleSelection}
+                          disabled={filtered.length === 0}
+                          className="h-4 w-4 rounded border-white/[0.18] bg-white/[0.06] accent-brand-500 disabled:opacity-30"
+                          aria-label="Select visible users"
+                        />
+                      </th>
                       {["Name", "Email", "Platform", "Provider", "Plan", "Joined", "Last Login", ""].map((h) => (
                         <th key={h} className="px-5 py-3 text-left text-[11px] font-medium text-white/30 uppercase tracking-wider">{h}</th>
                       ))}
@@ -507,8 +676,18 @@ export default function AdminPage() {
                     {filtered.map((u) => {
                       const plat = PLATFORM_CONFIG[u.platform ?? "web"] ?? PLATFORM_CONFIG.web;
                       const PlatIcon = plat.icon;
+                      const isSelected = selectedUids.has(u.uid);
                       return (
-                        <tr key={u.uid} className="hover:bg-white/[0.03] transition-colors group">
+                        <tr key={u.uid} className={`transition-colors group ${isSelected ? "bg-brand-500/[0.06]" : "hover:bg-white/[0.03]"}`}>
+                          <td className="px-5 py-3.5">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleUserSelection(u.uid)}
+                              className="h-4 w-4 rounded border-white/[0.18] bg-white/[0.06] accent-brand-500"
+                              aria-label={`Select ${u.name || u.email || u.uid}`}
+                            />
+                          </td>
                           <td className="px-5 py-3.5 text-sm text-white font-medium">{u.name || <span className="text-white/25">—</span>}</td>
                           <td className="px-5 py-3.5 text-sm text-white/60">{u.email || <span className="text-white/25">—</span>}</td>
                           <td className="px-5 py-3.5">
@@ -551,7 +730,7 @@ export default function AdminPage() {
                     })}
                     {filtered.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="px-5 py-12 text-center text-white/25 text-sm">
+                        <td colSpan={9} className="px-5 py-12 text-center text-white/25 text-sm">
                           {search ? "No users match your search" : "No users yet"}
                         </td>
                       </tr>
@@ -577,7 +756,7 @@ export default function AdminPage() {
                   <table className="w-full">
                     <thead>
                       <tr className="border-b border-white/[0.05]">
-                        {["#", "User", "PayPal Order ID"].map((h) => (
+                        {["#", "Customer", "Amount", "Date", "Order / Txn ID"].map((h) => (
                           <th key={h} className="px-5 py-3 text-left text-[11px] font-medium text-white/30 uppercase tracking-wider">{h}</th>
                         ))}
                       </tr>
@@ -585,13 +764,20 @@ export default function AdminPage() {
                     <tbody className="divide-y divide-white/[0.04]">
                       {stats.payments.map((p, i) => {
                         const u = stats.users.find((x) => x.uid === p.uid);
+                        const date = p.createdAt
+                          ? new Date(p.createdAt).toLocaleString()
+                          : "—";
                         return (
                           <tr key={p.orderId} className="hover:bg-white/[0.03] transition-colors">
                             <td className="px-5 py-3.5 text-xs text-white/30">{i + 1}</td>
                             <td className="px-5 py-3.5">
-                              <p className="text-sm text-white font-medium">{u?.name || "—"}</p>
-                              <p className="text-xs text-white/40">{u?.email || p.uid}</p>
+                              <p className="text-sm text-white font-medium">{p.name || u?.name || "—"}</p>
+                              <p className="text-xs text-white/40">{p.email || u?.email || (p.uid !== "unknown" ? p.uid : "—")}</p>
                             </td>
+                            <td className="px-5 py-3.5 text-sm text-emerald-400 font-medium">
+                              ${p.amount ?? "9.99"} {p.currency ?? "USD"}
+                            </td>
+                            <td className="px-5 py-3.5 text-xs text-white/40">{date}</td>
                             <td className="px-5 py-3.5 text-xs text-white/50 font-mono">{p.orderId}</td>
                           </tr>
                         );

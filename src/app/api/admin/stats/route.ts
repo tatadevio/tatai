@@ -1,19 +1,17 @@
 import { NextRequest } from "next/server";
+import { getAllPayments, getUser } from "@/lib/db";
+import { checkAdmin } from "@/lib/guard";
 
 export async function POST(req: NextRequest) {
-  const { password } = await req.json();
-  const secret = process.env.ADMIN_SECRET;
-
-  if (!secret || password !== secret) {
-    return new Response("Unauthorized", { status: 401 });
-  }
+  const { password } = await req.json().catch(() => ({}));
+  const refused = await checkAdmin(req, password);
+  if (refused) return refused;
 
   try {
     const { initializeAdminApp } = await import("@/lib/firebase-admin");
     const { getAuth } = await import("firebase-admin/auth");
     initializeAdminApp();
 
-    // List all Firebase users (paginate up to 1000)
     const result = await getAuth().listUsers(1000);
     const users = result.users.map((u) => ({
       uid: u.uid,
@@ -25,37 +23,36 @@ export async function POST(req: NextRequest) {
       disabled: u.disabled,
     }));
 
-    // Supabase pro data (optional — only if configured)
-    let proUids: string[] = [];
-    let paymentData: { uid: string; orderId: string }[] = [];
-    let platformMap: Record<string, string> = {};
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (supabaseUrl && supabaseKey && !supabaseUrl.includes("your_")) {
-      try {
-        const { createClient } = await import("@supabase/supabase-js");
-        const db = createClient(supabaseUrl, supabaseKey);
-        const { data } = await db.from("users").select("clerk_id, plan, paypal_order_id, platform");
-        if (data) {
-          proUids = data.filter((r) => r.plan === "pro").map((r) => r.clerk_id);
-          paymentData = data
-            .filter((r) => r.paypal_order_id)
-            .map((r) => ({ uid: r.clerk_id, orderId: r.paypal_order_id }));
-          platformMap = Object.fromEntries(data.map((r) => [r.clerk_id, r.platform ?? "web"]));
-        }
-      } catch { /* Supabase not set up */ }
+    // Read Pro + payments from Redis
+    const payments = await getAllPayments();
+    const proUids = new Set<string>();
+    const platformMap: Record<string, string> = {};
+
+    for (const u of users) {
+      const rec = await getUser(u.uid);
+      if (rec?.plan === "pro") proUids.add(u.uid);
+      if (rec?.platform) platformMap[u.uid] = rec.platform;
     }
+    // Pro is whatever the user record says now — a past payment alone no longer counts.
 
     const enriched = users.map((u) => ({
       ...u,
-      plan: proUids.includes(u.uid) ? "pro" : "free",
+      plan: proUids.has(u.uid) ? ("pro" as const) : ("free" as const),
       platform: platformMap[u.uid] ?? "web",
     }));
 
     return Response.json({
       users: enriched,
-      proCount: proUids.length,
-      payments: paymentData,
+      proCount: proUids.size,
+      payments: payments.map((p) => ({
+        uid: p.uid,
+        orderId: p.orderId,
+        email: p.email,
+        name: p.name,
+        amount: p.amount,
+        currency: p.currency,
+        createdAt: p.createdAt,
+      })),
       total: users.length,
     });
   } catch (err) {

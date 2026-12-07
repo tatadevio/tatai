@@ -1,0 +1,77 @@
+{
+  "name": "tatai-code-agent",
+  "displayName": "tatAI Code Agent",
+  "description": "tatAI Brain coding agent for VS Code / Code-OSS — path to Cursor-class IDE",
+  "version": "0.1.0",
+  "publisher": "tatadev",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["AI", "Other"],
+  "activationEvents": ["onView:tatai.agentView", "onCommand:tatai.openAgent"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tatai",
+          "title": "tatAI",
+          "icon": "media/tatai.svg"
+        }
+      ]
+    },
+    "views": {
+      "tatai": [
+        {
+          "type": "webview",
+          "id": "tatai.agentView",
+          "name": "Agent"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "tatai.openAgent",
+        "title": "tatAI: Open Agent",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "tatai.setApiBase",
+        "title": "tatAI: Set API Base URL"
+      },
+      {
+        "command": "tatai.setToken",
+        "title": "tatAI: Set Auth Token"
+      }
+    ],
+    "configuration": {
+      "title": "tatAI",
+      "properties": {
+        "tatai.apiBase": {
+          "type": "string",
+          "default": "https://www.tatai.cloud",
+          "description": "tatAI API base (same as IDE)"
+        },
+        "tatai.authToken": {
+          "type": "string",
+          "default": "",
+          "description": "Firebase ID token (dev). Prefer Sign-in flow later."
+        },
+        "tatai.defaultModel": {
+          "type": "string",
+          "default": "gpt-4o",
+          "description": "OpenAI-routed model id for /api/agent/step"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.3.3"
+  }
+}

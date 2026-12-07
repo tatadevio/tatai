@@ -37,23 +37,23 @@ export default function SharePage() {
   }
 
   if (loading) return (
-    <div className="min-h-screen bg-[#111] flex items-center justify-center">
+    <div className="min-h-screen bg-ink-900 flex items-center justify-center">
       <div className="w-6 h-6 border-2 border-white/20 border-t-white/60 rounded-full animate-spin" />
     </div>
   );
 
   if (notFound) return (
-    <div className="min-h-screen bg-[#111] flex flex-col items-center justify-center gap-4 text-white/50">
+    <div className="min-h-screen bg-ink-900 flex flex-col items-center justify-center gap-4 text-white/50">
       <TataILogo className="w-12 h-12" />
       <p className="text-lg">Chat not found or has expired</p>
-      <button onClick={() => router.push("/")} className="text-sm text-blue-400 hover:underline">Go to tatAI →</button>
+      <button onClick={() => router.push("/")} className="text-sm text-brand-400 hover:underline">Go to tatAI →</button>
     </div>
   );
 
   return (
-    <div className="min-h-screen bg-[#111] text-white flex flex-col">
+    <div className="min-h-screen bg-ink-900 text-white flex flex-col">
       {/* Header */}
-      <header className="sticky top-0 z-10 bg-[#111]/90 backdrop-blur border-b border-white/[0.07] px-4 py-3 flex items-center justify-between">
+      <header className="sticky top-0 z-10 bg-ink-900/90 backdrop-blur border-b border-white/[0.07] px-4 py-3 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <button onClick={() => router.push("/")} className="p-1.5 rounded-lg hover:bg-white/[0.07] transition-colors text-white/50 hover:text-white">
             <ArrowLeft className="w-4 h-4" />
@@ -79,7 +79,7 @@ export default function SharePage() {
           return (
           <div key={i} className={`flex gap-3 ${m.role === "user" ? "justify-end" : "justify-start"}`}>
             {m.role === "assistant" && (
-              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#6B4EFF] to-[#B060FF] flex items-center justify-center flex-shrink-0 mt-1">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-brand-600 to-brand-400 flex items-center justify-center flex-shrink-0 mt-1">
                 <TataILogo className="w-5 h-5" />
               </div>
             )}
@@ -103,7 +103,7 @@ export default function SharePage() {
         <p className="text-white/40 text-[13px] mb-3">Try tatAI for free</p>
         <button
           onClick={() => router.push("/")}
-          className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#6B4EFF] to-[#B060FF] text-white text-[14px] font-semibold hover:opacity-90 transition-opacity"
+          className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-brand-600 to-brand-400 text-white text-[14px] font-semibold hover:opacity-90 transition-opacity"
         >
           Start chatting →
         </button>

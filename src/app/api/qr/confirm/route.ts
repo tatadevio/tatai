@@ -10,8 +10,10 @@ export async function POST(req: Request) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { token } = await req.json();
-  if (!token) return Response.json({ error: "Missing token" }, { status: 400 });
+  const { token } = await req.json().catch(() => ({}));
+  if (typeof token !== "string" || !/^[0-9a-f]{48}$/.test(token)) {
+    return Response.json({ error: "Missing token" }, { status: 400 });
+  }
 
   try {
     initializeAdminApp();
@@ -19,26 +21,32 @@ export async function POST(req: Request) {
     const db = getFirestore();
 
     // Verify mobile user's Firebase ID token
-    const decoded = await auth.verifyIdToken(authHeader.slice(7));
-    const uid = decoded.uid;
-
-    // Check session exists and is still pending
-    const docRef = db.collection("qr_sessions").doc(token);
-    const doc = await docRef.get();
-    if (!doc.exists) return Response.json({ error: "Session not found" }, { status: 404 });
-
-    const data = doc.data()!;
-    if (data.expiresAt < Date.now()) return Response.json({ error: "QR expired" }, { status: 410 });
-    if (data.status !== "pending") return Response.json({ error: "Already used" }, { status: 409 });
+    let uid: string;
+    try {
+      uid = (await auth.verifyIdToken(authHeader.slice(7))).uid;
+    } catch {
+      return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
     // Create a Firebase custom token so the web client can sign in as this user
     const customToken = await auth.createCustomToken(uid);
 
-    await docRef.update({ status: "confirmed", customToken, uid });
+    // Check-and-confirm in one transaction so a session can only be confirmed once.
+    const docRef = db.collection("qr_sessions").doc(token);
+    const outcome = await db.runTransaction(async (tx) => {
+      const doc = await tx.get(docRef);
+      if (!doc.exists) return { error: "Session not found", status: 404 };
+      const data = doc.data()!;
+      if (data.expiresAt < Date.now()) return { error: "QR expired", status: 410 };
+      if (data.status !== "pending") return { error: "Already used", status: 409 };
+      tx.update(docRef, { status: "confirmed", customToken, uid });
+      return null;
+    });
+    if (outcome) return Response.json({ error: outcome.error }, { status: outcome.status });
 
     return Response.json({ success: true });
-  } catch (e: any) {
+  } catch (e) {
     console.error("qr/confirm error:", e);
-    return Response.json({ error: e.message ?? "Server error" }, { status: 500 });
+    return Response.json({ error: "Server error" }, { status: 500 });
   }
 }

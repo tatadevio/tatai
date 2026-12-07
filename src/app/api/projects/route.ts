@@ -12,6 +12,8 @@ function getRedis() {
   });
 }
 
+interface Project { id: string; name: string; icon: string; createdAt: number }
+
 async function getUserId(req: NextRequest): Promise<string | null> {
   try {
     const token = req.headers.get("Authorization")?.replace("Bearer ", "");
@@ -39,8 +41,9 @@ export async function POST(req: NextRequest) {
   const { name, icon } = await req.json();
   if (!name?.trim()) return NextResponse.json({ error: "name required" }, { status: 400 });
   const redis = getRedis();
-  const existing: any[] = (await redis.get(`projects:${uid}`)) ?? [];
-  const project = { id: Date.now().toString(), name: name.trim(), icon: icon ?? "📁", createdAt: Date.now() };
+  const existing: Project[] = (await redis.get<Project[]>(`projects:${uid}`)) ?? [];
+  if (existing.length >= 200) return NextResponse.json({ error: "Project limit reached" }, { status: 409 });
+  const project = { id: Date.now().toString(), name: String(name).trim().slice(0, 80), icon: typeof icon === "string" ? icon.slice(0, 8) : "📁", createdAt: Date.now() };
   existing.push(project);
   await redis.set(`projects:${uid}`, existing, { ex: TTL });
   return NextResponse.json(project);
@@ -52,7 +55,7 @@ export async function PATCH(req: NextRequest) {
   const { id, name, icon } = await req.json();
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
   const redis = getRedis();
-  const existing: any[] = (await redis.get(`projects:${uid}`)) ?? [];
+  const existing: Project[] = (await redis.get<Project[]>(`projects:${uid}`)) ?? [];
   const updated = existing.map(p =>
     p.id === id ? { ...p, ...(name ? { name } : {}), ...(icon ? { icon } : {}) } : p
   );
@@ -66,7 +69,7 @@ export async function DELETE(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id");
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
   const redis = getRedis();
-  const existing: any[] = (await redis.get(`projects:${uid}`)) ?? [];
+  const existing: Project[] = (await redis.get<Project[]>(`projects:${uid}`)) ?? [];
   await redis.set(`projects:${uid}`, existing.filter(p => p.id !== id), { ex: TTL });
   return NextResponse.json({ ok: true });
 }

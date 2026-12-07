@@ -105,7 +105,7 @@ function QRLoginPanel({ onSuccess }: { onSuccess: () => void }) {
             <p className="text-sm text-neutral-400 text-center">QR expired</p>
             <button
               onClick={initQR}
-              className="px-4 py-2 rounded-lg bg-purple-600 text-white text-sm font-semibold hover:bg-purple-500 transition-colors"
+              className="px-4 py-2 rounded-lg bg-brand-600 text-white text-sm font-semibold hover:bg-brand-500 transition-colors"
             >
               Refresh
             </button>
@@ -210,7 +210,7 @@ export function AuthModal() {
       onClick={() => setShowLogin(false)}
     >
       <div
-        className="w-full sm:max-w-[400px] bg-white dark:bg-[#1a1a1a] rounded-t-3xl sm:rounded-2xl shadow-2xl border-t sm:border border-neutral-200 dark:border-white/[0.08] overflow-hidden"
+        className="w-full sm:max-w-[400px] bg-white dark:bg-ink-850 rounded-t-3xl sm:rounded-2xl shadow-2xl border-t sm:border border-neutral-200 dark:border-white/[0.08] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Mobile handle */}
@@ -228,7 +228,7 @@ export function AuthModal() {
             <button
               onClick={() => setTab(t => t === "qr" ? "auth" : "qr")}
               title={tab === "qr" ? "Email / Google" : "Login with QR code"}
-              className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${tab === "qr" ? "bg-purple-100 dark:bg-purple-500/20 text-purple-600 dark:text-purple-400" : "hover:bg-neutral-100 dark:hover:bg-white/[0.08] text-neutral-400"}`}
+              className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${tab === "qr" ? "bg-brand-100 dark:bg-brand-500/20 text-brand-600 dark:text-brand-400" : "hover:bg-neutral-100 dark:hover:bg-white/[0.08] text-neutral-400"}`}
             >
               <QrCode className="w-4 h-4" />
             </button>
@@ -276,7 +276,7 @@ export function AuthModal() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Your name"
-                className="w-full bg-neutral-50 dark:bg-white/[0.04] border border-neutral-200 dark:border-white/[0.08] rounded-xl px-4 py-3 text-[14px] text-neutral-900 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-white/30 focus:outline-none focus:border-blue-500/60 transition-colors"
+                className="w-full bg-neutral-50 dark:bg-white/[0.04] border border-neutral-200 dark:border-white/[0.08] rounded-xl px-4 py-3 text-[14px] text-neutral-900 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-white/30 focus:outline-none focus:border-brand-500/60 transition-colors"
               />
             )}
             <input
@@ -285,7 +285,7 @@ export function AuthModal() {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="Email address"
               autoComplete="email"
-              className="w-full bg-neutral-50 dark:bg-white/[0.04] border border-neutral-200 dark:border-white/[0.08] rounded-xl px-4 py-3 text-[14px] text-neutral-900 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-white/30 focus:outline-none focus:border-blue-500/60 transition-colors"
+              className="w-full bg-neutral-50 dark:bg-white/[0.04] border border-neutral-200 dark:border-white/[0.08] rounded-xl px-4 py-3 text-[14px] text-neutral-900 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-white/30 focus:outline-none focus:border-brand-500/60 transition-colors"
             />
             <div className="relative">
               <input
@@ -294,7 +294,7 @@ export function AuthModal() {
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Password"
                 autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                className="w-full bg-neutral-50 dark:bg-white/[0.04] border border-neutral-200 dark:border-white/[0.08] rounded-xl px-4 py-3 pr-11 text-[14px] text-neutral-900 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-white/30 focus:outline-none focus:border-blue-500/60 transition-colors"
+                className="w-full bg-neutral-50 dark:bg-white/[0.04] border border-neutral-200 dark:border-white/[0.08] rounded-xl px-4 py-3 pr-11 text-[14px] text-neutral-900 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-white/30 focus:outline-none focus:border-brand-500/60 transition-colors"
               />
               <button
                 type="button"
@@ -311,7 +311,7 @@ export function AuthModal() {
                   type="button"
                   onClick={handleForgotPassword}
                   disabled={resetLoading}
-                  className="text-[12px] text-blue-500 dark:text-blue-400 hover:underline disabled:opacity-50"
+                  className="text-[12px] text-brand-500 dark:text-brand-400 hover:underline disabled:opacity-50"
                 >
                   {resetLoading ? "Sending…" : "Forgot password?"}
                 </button>
@@ -335,17 +335,17 @@ export function AuthModal() {
                   onClick={() => setAgreedToTerms(v => !v)}
                   className={`mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-all ${
                     agreedToTerms
-                      ? "bg-blue-600 border-blue-600"
-                      : "border-neutral-300 dark:border-white/20 hover:border-blue-400"
+                      ? "bg-brand-600 border-brand-600"
+                      : "border-neutral-300 dark:border-white/20 hover:border-brand-400"
                   }`}
                 >
                   {agreedToTerms && <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 12 12"><path d="M2 6l3 3 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
                 </div>
                 <span className="text-[12.5px] text-neutral-500 dark:text-white/40 leading-5">
                   I agree to the{" "}
-                  <a href="/terms" target="_blank" className="text-blue-600 dark:text-blue-400 hover:underline font-medium">Terms of Service</a>
+                  <a href="/terms" target="_blank" className="text-brand-600 dark:text-brand-400 hover:underline font-medium">Terms of Service</a>
                   {" "}and{" "}
-                  <a href="/privacy" target="_blank" className="text-blue-600 dark:text-blue-400 hover:underline font-medium">Privacy Policy</a>
+                  <a href="/privacy" target="_blank" className="text-brand-600 dark:text-brand-400 hover:underline font-medium">Privacy Policy</a>
                 </span>
               </label>
             )}
@@ -353,7 +353,7 @@ export function AuthModal() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-[14px] font-semibold transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+              className="w-full py-3 rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-[0.98] text-white text-[14px] font-semibold transition-all disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
               {mode === "signin" ? "Sign In" : "Create Account"}
@@ -365,7 +365,7 @@ export function AuthModal() {
             {mode === "signin" ? "No account? " : "Already have an account? "}
             <button
               onClick={() => { setMode(m => m === "signin" ? "signup" : "signin"); setError(""); setResetSent(false); setAgreedToTerms(false); }}
-              className="text-blue-600 dark:text-blue-400 font-semibold hover:underline"
+              className="text-brand-600 dark:text-brand-400 font-semibold hover:underline"
             >
               {mode === "signin" ? "Sign up free" : "Sign in"}
             </button>

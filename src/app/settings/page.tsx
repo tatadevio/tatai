@@ -250,7 +250,7 @@ export default function SettingsPage() {
   // Show nothing while checking auth or redirecting
   if (loading || !user) {
     return (
-      <div className="min-h-screen bg-neutral-50 dark:bg-[#0a0a0a] flex items-center justify-center">
+      <div className="min-h-screen bg-neutral-50 dark:bg-ink-950 flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <TataILogo className="w-10 h-10 animate-pulse" />
           <p className="text-sm text-neutral-400 dark:text-white/30">Loading…</p>
@@ -260,9 +260,9 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-neutral-50 dark:bg-[#0a0a0a]">
+    <div className="min-h-screen bg-neutral-50 dark:bg-ink-950">
       {/* Header */}
-      <header className="flex items-center gap-4 px-6 py-4 border-b border-neutral-200 dark:border-white/[0.06] bg-white dark:bg-[#111] sticky top-0 z-10">
+      <header className="flex items-center gap-4 px-6 py-4 border-b border-neutral-200 dark:border-white/[0.06] bg-white dark:bg-ink-900 sticky top-0 z-10">
         <button onClick={() => router.push("/")} className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-neutral-100 dark:hover:bg-white/[0.08] transition-colors text-neutral-500 dark:text-white/40">
           <ArrowLeft className="w-4 h-4" />
         </button>
@@ -276,7 +276,7 @@ export default function SettingsPage() {
 
       <div className="max-w-2xl mx-auto px-6 py-8 space-y-6">
         {/* Profile */}
-        <section className="bg-white dark:bg-[#111] border border-neutral-200 dark:border-white/[0.07] rounded-2xl overflow-hidden">
+        <section className="bg-white dark:bg-ink-900 border border-neutral-200 dark:border-white/[0.07] rounded-2xl overflow-hidden">
           <div className="px-6 py-4 border-b border-neutral-100 dark:border-white/[0.05]">
             <h2 className="font-semibold text-sm uppercase tracking-wider text-neutral-500 dark:text-white/40">{t.profile}</h2>
           </div>
@@ -292,9 +292,9 @@ export default function SettingsPage() {
                 onChange={e => { const f = e.target.files?.[0]; if (f) uploadAvatar(f); e.target.value = ""; }}
               />
               {(localPhotoURL ?? user?.photoURL) ? (
-                <img src={localPhotoURL ?? user?.photoURL!} alt="avatar" className="w-16 h-16 rounded-2xl object-cover shadow-lg" />
+                <img src={localPhotoURL ?? user?.photoURL ?? ""} alt="avatar" className="w-16 h-16 rounded-2xl object-cover shadow-lg" />
               ) : (
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-violet-600 flex items-center justify-center text-white font-bold text-2xl shadow-lg shadow-blue-500/20">
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center text-white font-bold text-2xl shadow-lg shadow-brand-500/20">
                   {(user?.displayName ?? user?.email ?? "U")[0].toUpperCase()}
                 </div>
               )}
@@ -318,10 +318,10 @@ export default function SettingsPage() {
                     value={nameValue}
                     onChange={e => setNameValue(e.target.value)}
                     onKeyDown={e => { if (e.key === "Enter") saveName(); if (e.key === "Escape") setEditingName(false); }}
-                    className="flex-1 bg-neutral-100 dark:bg-white/[0.07] border border-neutral-200 dark:border-white/[0.1] rounded-lg px-3 py-1.5 text-[15px] font-semibold text-neutral-900 dark:text-white outline-none focus:border-blue-500 dark:focus:border-blue-500"
+                    className="flex-1 bg-neutral-100 dark:bg-white/[0.07] border border-neutral-200 dark:border-white/[0.1] rounded-lg px-3 py-1.5 text-[15px] font-semibold text-neutral-900 dark:text-white outline-none focus:border-brand-500 dark:focus:border-brand-500"
                     placeholder="Your name"
                   />
-                  <button onClick={saveName} disabled={nameSaving} className="w-8 h-8 rounded-lg bg-blue-500 flex items-center justify-center hover:bg-blue-600 transition-colors flex-shrink-0">
+                  <button onClick={saveName} disabled={nameSaving} className="w-8 h-8 rounded-lg bg-brand-500 flex items-center justify-center hover:bg-brand-600 transition-colors flex-shrink-0">
                     {nameSaving ? <div className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" /> : <Check className="w-3.5 h-3.5 text-white" />}
                   </button>
                   <button onClick={() => { setEditingName(false); setNameError(""); }} className="w-8 h-8 rounded-lg bg-neutral-100 dark:bg-white/[0.07] flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-white/[0.12] transition-colors flex-shrink-0">
@@ -346,7 +346,7 @@ export default function SettingsPage() {
         </section>
 
         {/* Appearance */}
-        <section className="bg-white dark:bg-[#111] border border-neutral-200 dark:border-white/[0.07] rounded-2xl overflow-visible">
+        <section className="bg-white dark:bg-ink-900 border border-neutral-200 dark:border-white/[0.07] rounded-2xl overflow-visible">
           <div className="px-6 py-4 border-b border-neutral-100 dark:border-white/[0.05] rounded-t-2xl">
             <h2 className="font-semibold text-sm uppercase tracking-wider text-neutral-500 dark:text-white/40">{t.theme}</h2>
           </div>
@@ -362,7 +362,7 @@ export default function SettingsPage() {
                       onClick={() => setTheme(value)}
                       className={`flex-1 flex flex-col items-center gap-2 py-4 rounded-xl border-2 transition-all ${
                         theme === value
-                          ? "border-blue-500 bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                          ? "border-brand-500 bg-brand-50 dark:bg-brand-500/10 text-brand-600 dark:text-brand-400"
                           : "border-neutral-200 dark:border-white/[0.07] text-neutral-500 dark:text-white/40 hover:border-neutral-300 dark:hover:border-white/[0.12] hover:bg-neutral-50 dark:hover:bg-white/[0.03]"
                       }`}
                     >
@@ -394,7 +394,7 @@ export default function SettingsPage() {
                 </button>
 
                 {langOpen && (
-                  <div className="absolute top-full left-0 right-0 mt-1.5 bg-white dark:bg-[#1a1a1a] border border-neutral-200 dark:border-white/[0.1] rounded-xl shadow-2xl shadow-black/20 z-50 overflow-hidden">
+                  <div className="absolute top-full left-0 right-0 mt-1.5 bg-white dark:bg-ink-850 border border-neutral-200 dark:border-white/[0.1] rounded-xl shadow-2xl shadow-black/20 z-50 overflow-hidden">
                     {/* Search */}
                     <div className="p-2 border-b border-neutral-100 dark:border-white/[0.06]">
                       <input
@@ -402,7 +402,7 @@ export default function SettingsPage() {
                         value={langSearch}
                         onChange={e => setLangSearch(e.target.value)}
                         placeholder={t.searchLanguage}
-                        className="w-full bg-neutral-50 dark:bg-white/[0.05] rounded-lg px-3 py-2 text-sm text-neutral-800 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-white/30 focus:outline-none border border-transparent focus:border-blue-500/50"
+                        className="w-full bg-neutral-50 dark:bg-white/[0.05] rounded-lg px-3 py-2 text-sm text-neutral-800 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-white/30 focus:outline-none border border-transparent focus:border-brand-500/50"
                       />
                     </div>
                     {/* List */}
@@ -414,7 +414,7 @@ export default function SettingsPage() {
                           key={lang.code}
                           onClick={() => setLanguage(lang.code === "auto" ? "auto" : lang.label)}
                           className={`w-full flex items-center justify-between px-4 py-2.5 text-sm hover:bg-neutral-50 dark:hover:bg-white/[0.05] transition-colors ${
-                            currentLang.code === lang.code ? "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10" : "text-neutral-700 dark:text-white/70"
+                            currentLang.code === lang.code ? "text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-500/10" : "text-neutral-700 dark:text-white/70"
                           }`}
                         >
                           <span className="font-medium">{lang.label}</span>
@@ -432,7 +432,7 @@ export default function SettingsPage() {
         </section>
 
         {/* Subscription */}
-        <section className="bg-white dark:bg-[#111] border border-neutral-200 dark:border-white/[0.07] rounded-2xl overflow-hidden">
+        <section className="bg-white dark:bg-ink-900 border border-neutral-200 dark:border-white/[0.07] rounded-2xl overflow-hidden">
           <div className="px-6 py-4 border-b border-neutral-100 dark:border-white/[0.05]">
             <h2 className="font-semibold text-sm uppercase tracking-wider text-neutral-500 dark:text-white/40">{t.subscription}</h2>
           </div>
@@ -451,7 +451,7 @@ export default function SettingsPage() {
         </section>
 
         {/* Links */}
-        <section className="bg-white dark:bg-[#111] border border-neutral-200 dark:border-white/[0.07] rounded-2xl overflow-hidden divide-y divide-neutral-100 dark:divide-white/[0.05]">
+        <section className="bg-white dark:bg-ink-900 border border-neutral-200 dark:border-white/[0.07] rounded-2xl overflow-hidden divide-y divide-neutral-100 dark:divide-white/[0.05]">
           {[
             { label: t.about, href: "/about" },
             { label: t.privacy, href: "/privacy" },
@@ -465,7 +465,7 @@ export default function SettingsPage() {
         </section>
 
         {/* Danger Zone */}
-        <section className="bg-white dark:bg-[#111] border border-red-200 dark:border-red-500/20 rounded-2xl overflow-hidden">
+        <section className="bg-white dark:bg-ink-900 border border-red-200 dark:border-red-500/20 rounded-2xl overflow-hidden">
           <div className="px-6 py-4 border-b border-red-100 dark:border-red-500/10">
             <h2 className="font-semibold text-sm uppercase tracking-wider text-red-400 dark:text-red-400/70">Danger Zone</h2>
           </div>
@@ -487,14 +487,14 @@ export default function SettingsPage() {
       {/* Delete Account Modal */}
       {showDeleteConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-white dark:bg-[#1a1a1a] rounded-2xl border border-neutral-200 dark:border-white/[0.08] p-6 w-full max-w-sm shadow-xl">
+          <div className="bg-white dark:bg-ink-850 rounded-2xl border border-neutral-200 dark:border-white/[0.08] p-6 w-full max-w-sm shadow-xl">
             <h3 className="text-lg font-bold text-neutral-900 dark:text-white mb-2">Delete your account?</h3>
             <p className="text-sm text-neutral-500 dark:text-white/40 mb-4">
               This will permanently delete all your conversations and account data. This action cannot be undone.
             </p>
             <p className="text-xs font-semibold text-neutral-600 dark:text-white/50 mb-2">Type <span className="text-red-500 font-mono">DELETE</span> to confirm:</p>
             <input
-              className="w-full bg-neutral-100 dark:bg-[#111] border border-neutral-200 dark:border-white/[0.08] rounded-xl px-4 py-3 text-sm text-neutral-900 dark:text-white outline-none font-mono mb-4"
+              className="w-full bg-neutral-100 dark:bg-ink-900 border border-neutral-200 dark:border-white/[0.08] rounded-xl px-4 py-3 text-sm text-neutral-900 dark:text-white outline-none font-mono mb-4"
               placeholder="DELETE"
               value={deleteInput}
               onChange={e => setDeleteInput(e.target.value)}

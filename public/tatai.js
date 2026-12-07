@@ -45,6 +45,13 @@ function saveConfig(cfg) {
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2));
 }
 
+function formatApiError(raw) {
+  if (raw === "login_required" || raw === "cli_login_required") {
+    return `Login required. Run ${c.cyan}/login <access-key>${c.reset} before using tatAI Code.`;
+  }
+  return raw;
+}
+
 // ── File expansion (@path mentions) ──────────────────────────────────────────
 function expandFileMentions(text) {
   const mentions = [...text.matchAll(/@([\S]+)/g)];
@@ -134,7 +141,10 @@ function streamChat(messages, model, apiKey, onChunk, onDone, onError) {
         let body = "";
         res.on("data", (d) => (body += d));
         res.on("end", () => {
-          try { onError(JSON.parse(body).error ?? `HTTP ${res.statusCode}`); }
+          try {
+            const data = JSON.parse(body);
+            onError(formatApiError(data.code ?? data.error ?? `HTTP ${res.statusCode}`));
+          }
           catch { onError(`HTTP ${res.statusCode}`); }
         });
         return;
@@ -173,7 +183,7 @@ ${c.bold}Commands:${c.reset}
   ${c.cyan}/paste${c.reset}           Paste multi-line text (end with ${c.bold}END${c.reset} on its own line)
   ${c.cyan}/read <file>${c.reset}     Read and include a file
   ${c.cyan}/ls [dir]${c.reset}        List directory contents
-  ${c.cyan}/login <key>${c.reset}     Save your API key
+  ${c.cyan}/login <key>${c.reset}     Save your access key
   ${c.cyan}/help${c.reset}            Show this help
   ${c.cyan}/exit${c.reset}            Quit
 
@@ -254,11 +264,11 @@ function handleInput(rl, raw) {
 
       case "login": {
         const key = args.join(" ").trim();
-        if (!key) { log(`${c.yellow}Usage: /login <your-api-key>${c.reset}`); break; }
+        if (!key) { log(`${c.yellow}Usage: /login <your-access-key>${c.reset}`); break; }
         const cfg = loadConfig();
         cfg.apiKey = key;
         saveConfig(cfg);
-        log(`${c.green}✓ API key saved to ${CONFIG_PATH}${c.reset}`);
+        log(`${c.green}✓ Access key saved to ${CONFIG_PATH}${c.reset}`);
         break;
       }
 

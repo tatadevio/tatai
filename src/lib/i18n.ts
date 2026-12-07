@@ -9,6 +9,7 @@ export interface Translations {
   about: string;
   privacy: string;
   terms: string;
+  contact: string;
   upgrade: string;
   signIn: string;
   signOut: string;
@@ -132,6 +133,7 @@ const en: Translations = {
   about: "About tatAI",
   privacy: "Privacy Policy",
   terms: "Terms of Service",
+  contact: "Contact us",
   upgrade: "Upgrade to Pro",
   signIn: "Sign in",
   signOut: "Sign out",
@@ -222,13 +224,13 @@ const en: Translations = {
   suggCompareDesc: "Pros & cons",
   suggGenerateIdeas: "Generate ideas",
   suggGenerateIdeasDesc: "Creative thinking",
-  aboutSubtitle: "Your personal AI assistant, built to make you more productive, creative, and informed.",
+  aboutSubtitle: "Your personal AI assistant by tatadev LLC — productive, creative, and practical.",
   aboutPoweredByAI: "Powered by AI",
-  aboutPoweredByAIDesc: "State-of-the-art language models for smart, accurate responses.",
+  aboutPoweredByAIDesc: "Modern language models behind Flash, Nova, and Orion product tiers.",
   aboutFast: "Fast & Reliable",
   aboutFastDesc: "Streaming responses so you see answers as they're generated.",
   aboutPrivate: "Private & Secure",
-  aboutPrivateDesc: "Your conversations are encrypted and never sold to third parties.",
+  aboutPrivateDesc: "We don't sell your data. Chats are processed by AI providers to generate replies.",
   aboutAvailable: "Always Available",
   aboutAvailableDesc: "Access tatAI from any device, anywhere, anytime.",
 };
@@ -241,6 +243,7 @@ const ar: Translations = {
   about: "عن tatAI",
   privacy: "سياسة الخصوصية",
   terms: "شروط الخدمة",
+  contact: "اتصل بنا",
   upgrade: "ترقية إلى Pro",
   signIn: "تسجيل الدخول",
   signOut: "تسجيل الخروج",
@@ -337,7 +340,7 @@ const ar: Translations = {
   aboutFast: "سريع وموثوق",
   aboutFastDesc: "ردود فورية حتى ترى الإجابات أثناء توليدها.",
   aboutPrivate: "خاص وآمن",
-  aboutPrivateDesc: "محادثاتك مشفرة ولن تُباع لأطراف ثالثة.",
+  aboutPrivateDesc: "لا نبيع بياناتك. تُعالَج المحادثات عبر مزوّدي ذكاء اصطناعي لإنشاء الردود.",
   aboutAvailable: "متاح دائماً",
   aboutAvailableDesc: "استخدم tatAI من أي جهاز، في أي مكان، في أي وقت.",
 };
@@ -350,6 +353,7 @@ const ru: Translations = {
   about: "О tatAI",
   privacy: "Политика конфиденциальности",
   terms: "Условия использования",
+  contact: "Связаться с нами",
   upgrade: "Перейти на Pro",
   signIn: "Войти",
   signOut: "Выйти",
@@ -459,6 +463,7 @@ const zh: Translations = {
   about: "关于 tatAI",
   privacy: "隐私政策",
   terms: "服务条款",
+  contact: "联系我们",
   upgrade: "升级到 Pro",
   signIn: "登录",
   signOut: "退出登录",
@@ -568,6 +573,7 @@ const es: Translations = {
   about: "Acerca de tatAI",
   privacy: "Política de privacidad",
   terms: "Términos de servicio",
+  contact: "Contáctanos",
   upgrade: "Mejorar a Pro",
   signIn: "Iniciar sesión",
   signOut: "Cerrar sesión",
@@ -677,6 +683,7 @@ const fr: Translations = {
   about: "À propos de tatAI",
   privacy: "Politique de confidentialité",
   terms: "Conditions d'utilisation",
+  contact: "Nous contacter",
   upgrade: "Passer à Pro",
   signIn: "Se connecter",
   signOut: "Se déconnecter",
@@ -786,6 +793,7 @@ const de: Translations = {
   about: "Über tatAI",
   privacy: "Datenschutzrichtlinie",
   terms: "Nutzungsbedingungen",
+  contact: "Kontakt",
   upgrade: "Auf Pro upgraden",
   signIn: "Anmelden",
   signOut: "Abmelden",
@@ -895,6 +903,7 @@ const tr: Translations = {
   about: "tatAI Hakkında",
   privacy: "Gizlilik Politikası",
   terms: "Hizmet Şartları",
+  contact: "İletişim",
   upgrade: "Pro'ya Geç",
   signIn: "Giriş Yap",
   signOut: "Çıkış Yap",
@@ -1004,6 +1013,7 @@ const ky: Translations = {
   about: "tatAI жөнүндө",
   privacy: "Купуялык саясаты",
   terms: "Кызмат шарттары",
+  contact: "Байланыш",
   upgrade: "Pro-го өтүү",
   signIn: "Кирүү",
   signOut: "Чыгуу",
@@ -1113,6 +1123,7 @@ const pt: Translations = {
   about: "Sobre o tatAI",
   privacy: "Política de privacidade",
   terms: "Termos de serviço",
+  contact: "Fale conosco",
   upgrade: "Atualizar para Pro",
   signIn: "Entrar",
   signOut: "Sair",

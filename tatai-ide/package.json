@@ -1,0 +1,139 @@
+{
+  "name": "tatai-code-ide",
+  "version": "1.0.8",
+  "description": "tatAI Code IDE — AI-first coding workspace",
+  "main": "electron/main.js",
+  "author": "tatadev LLC",
+  "license": "UNLICENSED",
+  "productName": "tatAI Code IDE",
+  "scripts": {
+    "ui:dev": "vite --config ui/vite.config.ts",
+    "ui:build": "vite build --config ui/vite.config.ts",
+    "start": "npm run ui:build && electron .",
+    "dev": "concurrently -k \"npm:ui:dev\" \"wait-on http://127.0.0.1:5173 && TATAI_IDE_URL=http://127.0.0.1:5173 electron .\"",
+    "pack": "npm run ui:build && electron-builder --mac --dir",
+    "dist": "npm run ui:build && electron-builder --mac --universal",
+    "dist:universal": "bash scripts/package-mac-release.sh",
+    "dist:win": "npm run ui:build && electron-builder --win",
+    "dist:linux": "npm run ui:build && electron-builder --linux"
+  },
+  "build": {
+    "appId": "cloud.tatai.codeide",
+    "productName": "tatAI Code IDE",
+    "executableName": "tatAI Code IDE",
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "identity": "TATADEV, OSOO (F6L86885PH)",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "hardenedRuntime": true,
+      "icon": "build/icon.icns",
+      "extendInfo": {
+        "CFBundleName": "tatAI Code IDE",
+        "CFBundleDisplayName": "tatAI Code IDE",
+        "CFBundleIdentifier": "cloud.tatai.codeide",
+        "NSHumanReadableCopyright": "© 2026 tatadev LLC",
+        "LSMinimumSystemVersion": "11.0"
+      },
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "notarize": true,
+      "artifactName": "tatAI-Code-IDE-mac.${ext}"
+    },
+    "files": [
+      "electron/**/*",
+      "ui-dist/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/node_modules/node-pty/**"
+    ],
+    "extraResources": [
+      {
+        "from": "build/icon.icns",
+        "to": "icon.icns"
+      }
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "asar": true,
+    "publish": null,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "tatAI-Code-IDE-win-${arch}.${ext}",
+      "publisherName": "tatadev LLC"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "tatAI Code IDE"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "Development",
+      "maintainer": "tatadev LLC <hostwenty@gmail.com>",
+      "artifactName": "tatAI-Code-IDE-linux-${arch}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "@monaco-editor/react": "^4.7.0",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "@vitejs/plugin-react": "^5.0.4",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "concurrently": "^9.2.1",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "firebase": "^12.13.0",
+    "monaco-editor": "^0.57.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.9",
+    "wait-on": "^8.0.5"
+  },
+  "dependencies": {
+    "node-pty": "^1.1.0"
+  }
+}

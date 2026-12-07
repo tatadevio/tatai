@@ -2,18 +2,17 @@
 
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
-import { useRef, useEffect, useState, useCallback, useMemo } from "react";
+import { useRef, useEffect, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   Send, Plus, Code, FileText, Search, Zap, Crown,
-  MessageSquare, Settings, Info, Shield, FileTerminal,
+  MessageSquare, Settings, Info, Shield, FileTerminal, Mail,
   PanelLeft, Copy, Check, User, ChevronUp, LogIn, LogOut,
   Paperclip, Image as ImageIcon, X as XIcon, File, ChevronDown,
   Zap as ZapIcon, Mic, MicOff, Volume2, Video, VideoOff, PhoneOff,
   ThumbsUp, ThumbsDown, RefreshCw, Share2,
   MoreHorizontal, Pin, Pencil, Trash2, Link,
-  FolderPlus, Folder, ChevronRight, Download,
-} from "lucide-react";
+  FolderPlus, Folder, ChevronRight, Download, ArrowUp } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { TataILogo } from "@/components/Logo";
@@ -41,8 +40,8 @@ const TATAI_MODELS = [
     descKey: "modelNovaDesc",
     apiModel: "gpt-4o",
     icon: MessageSquare,
-    color: "text-blue-500",
-    bg: "bg-blue-50 dark:bg-blue-400/10",
+    color: "text-brand-500",
+    bg: "bg-brand-50 dark:bg-brand-400/10",
     badge: "Default",
     proOnly: false,
   },
@@ -53,8 +52,8 @@ const TATAI_MODELS = [
     descKey: "modelOrionDesc",
     apiModel: "o4-mini",
     icon: Zap,
-    color: "text-violet-500",
-    bg: "bg-violet-50 dark:bg-violet-400/10",
+    color: "text-brand-500",
+    bg: "bg-brand-50 dark:bg-brand-400/10",
     badge: "Pro",
     proOnly: true,
   },
@@ -66,6 +65,7 @@ type ModelId = typeof TATAI_MODELS[number]["id"];
 const BOTTOM_LINK_DEFS = [
   { icon: Settings, key: "settings" as const, href: "/settings" },
   { icon: Info, key: "about" as const, href: "/about" },
+  { icon: Mail, key: "contact" as const, href: "/contact" },
   { icon: Shield, key: "privacy" as const, href: "/privacy" },
   { icon: FileTerminal, key: "terms" as const, href: "/terms" },
 ];
@@ -77,29 +77,22 @@ const PROJECT_ICONS = ["📁","💼","📚","✍️","🏥","✈️","💰","�
 
 
 
-function getSuggestionAccent(Icon: React.ElementType) {
-  if (Icon === Code) return { iconCls: "text-blue-600 dark:text-blue-400", iconBg: "bg-blue-50 dark:bg-blue-500/[0.12] group-hover:bg-blue-100 dark:group-hover:bg-blue-500/[0.18]" };
-  if (Icon === FileText) return { iconCls: "text-emerald-600 dark:text-emerald-400", iconBg: "bg-emerald-50 dark:bg-emerald-500/[0.12] group-hover:bg-emerald-100 dark:group-hover:bg-emerald-500/[0.18]" };
-  if (Icon === Search) return { iconCls: "text-amber-600 dark:text-amber-400", iconBg: "bg-amber-50 dark:bg-amber-500/[0.12] group-hover:bg-amber-100 dark:group-hover:bg-amber-500/[0.18]" };
-  return { iconCls: "text-violet-600 dark:text-violet-400", iconBg: "bg-violet-50 dark:bg-violet-500/[0.12] group-hover:bg-violet-100 dark:group-hover:bg-violet-500/[0.18]" };
-}
-
 // Maps MIME type (and optional filename) → { label, color, bg, icon }
 function fileTypeInfo(mime = "", fileName = "") {
   const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
-  if (mime.startsWith("image/")) return { label: "Image", color: "text-blue-600 dark:text-blue-400", bg: "bg-blue-50 dark:bg-blue-500/10", icon: "🖼️" };
+  if (mime.startsWith("image/")) return { label: "Image", color: "text-brand-600 dark:text-brand-400", bg: "bg-brand-50 dark:bg-brand-500/10", icon: "🖼️" };
   if (mime === "application/pdf" || ext === "pdf") return { label: "PDF", color: "text-red-600 dark:text-red-400", bg: "bg-red-50 dark:bg-red-500/10", icon: "📄" };
-  if (mime.includes("word") || mime.includes("document") || ["doc","docx"].includes(ext)) return { label: "Word", color: "text-blue-700 dark:text-blue-400", bg: "bg-blue-50 dark:bg-blue-500/10", icon: "📝" };
+  if (mime.includes("word") || mime.includes("document") || ["doc","docx"].includes(ext)) return { label: "Word", color: "text-brand-700 dark:text-brand-400", bg: "bg-brand-50 dark:bg-brand-500/10", icon: "📝" };
   if (mime.includes("sheet") || mime.includes("excel") || ["xls","xlsx","csv"].includes(ext) || mime === "text/csv") return { label: "Spreadsheet", color: "text-green-600 dark:text-green-400", bg: "bg-green-50 dark:bg-green-500/10", icon: "📊" };
   if (mime.includes("presentation") || mime.includes("powerpoint") || ["ppt","pptx"].includes(ext)) return { label: "Slides", color: "text-orange-600 dark:text-orange-400", bg: "bg-orange-50 dark:bg-orange-500/10", icon: "📑" };
   if (mime === "text/html" || ext === "html" || ext === "htm") return { label: "HTML", color: "text-orange-600 dark:text-orange-400", bg: "bg-orange-50 dark:bg-orange-500/10", icon: "🌐" };
-  if (mime === "text/css" || ext === "css") return { label: "CSS", color: "text-blue-500 dark:text-blue-400", bg: "bg-blue-50 dark:bg-blue-500/10", icon: "🎨" };
+  if (mime === "text/css" || ext === "css") return { label: "CSS", color: "text-brand-500 dark:text-brand-400", bg: "bg-brand-50 dark:bg-brand-500/10", icon: "🎨" };
   if (mime.includes("javascript") || ["js","jsx","ts","tsx","mjs"].includes(ext)) return { label: ext.toUpperCase() || "JS", color: "text-yellow-600 dark:text-yellow-400", bg: "bg-yellow-50 dark:bg-yellow-500/10", icon: "💛" };
-  if (mime.includes("typescript") || ["ts","tsx"].includes(ext)) return { label: "TypeScript", color: "text-blue-600 dark:text-blue-400", bg: "bg-blue-50 dark:bg-blue-500/10", icon: "💙" };
+  if (mime.includes("typescript") || ["ts","tsx"].includes(ext)) return { label: "TypeScript", color: "text-brand-600 dark:text-brand-400", bg: "bg-brand-50 dark:bg-brand-500/10", icon: "💙" };
   if (mime.includes("python") || ext === "py") return { label: "Python", color: "text-green-600 dark:text-green-400", bg: "bg-green-50 dark:bg-green-500/10", icon: "🐍" };
   if (mime.includes("json") || ext === "json") return { label: "JSON", color: "text-yellow-600 dark:text-yellow-400", bg: "bg-yellow-50 dark:bg-yellow-500/10", icon: "🗂️" };
   if (["sh","bash","zsh"].includes(ext) || mime.includes("shell")) return { label: "Shell", color: "text-neutral-600 dark:text-neutral-400", bg: "bg-neutral-100 dark:bg-white/[0.08]", icon: "⚡" };
-  if (["c","cpp","h","java","go","rs","rb","php","swift","kt"].includes(ext) || mime.includes("javascript") || mime.includes("python")) return { label: ext.toUpperCase() || "Code", color: "text-violet-600 dark:text-violet-400", bg: "bg-violet-50 dark:bg-violet-500/10", icon: "💻" };
+  if (["c","cpp","h","java","go","rs","rb","php","swift","kt"].includes(ext) || mime.includes("javascript") || mime.includes("python")) return { label: ext.toUpperCase() || "Code", color: "text-brand-600 dark:text-brand-400", bg: "bg-brand-50 dark:bg-brand-500/10", icon: "💻" };
   if (mime.includes("zip") || mime.includes("archive") || mime.includes("tar") || ["zip","rar","gz","tar","7z"].includes(ext)) return { label: "Archive", color: "text-yellow-600 dark:text-yellow-400", bg: "bg-yellow-50 dark:bg-yellow-500/10", icon: "📦" };
   if (mime.startsWith("text/") || ["txt","md","log"].includes(ext)) return { label: ext === "md" ? "Markdown" : "Text", color: "text-neutral-600 dark:text-neutral-400", bg: "bg-neutral-100 dark:bg-white/[0.08]", icon: "📃" };
   return { label: ext.toUpperCase() || "File", color: "text-neutral-600 dark:text-neutral-400", bg: "bg-neutral-100 dark:bg-white/[0.08]", icon: "📎" };
@@ -188,10 +181,10 @@ function MessageContent({ content }: { content: string }) {
             const lang = className?.replace("language-", "") ?? "";
             return <CodeBlock lang={lang}>{String(children).trim()}</CodeBlock>;
           }
-          return <code className="font-mono text-[12.5px] bg-neutral-100 dark:bg-white/[0.09] px-1.5 py-[2px] rounded-md text-blue-600 dark:text-blue-400 border border-neutral-200/60 dark:border-white/[0.07]">{children}</code>;
+          return <code className="font-mono text-[12.5px] bg-neutral-100 dark:bg-white/[0.09] px-1.5 py-[2px] rounded-md text-brand-600 dark:text-brand-400 border border-neutral-200/60 dark:border-white/[0.07]">{children}</code>;
         },
         blockquote: ({ children }) => (
-          <blockquote className="border-l-[3px] border-blue-400 pl-4 my-3 text-neutral-500 dark:text-white/50 italic">{children}</blockquote>
+          <blockquote className="border-l-[3px] border-brand-400 pl-4 my-3 text-neutral-500 dark:text-white/50 italic">{children}</blockquote>
         ),
         table: ({ children }) => (
           <div className="overflow-x-auto my-4 rounded-xl border border-neutral-200 dark:border-white/[0.08]"><table className="w-full border-collapse text-[13.5px]">{children}</table></div>
@@ -199,7 +192,7 @@ function MessageContent({ content }: { content: string }) {
         th: ({ children }) => <th className="border-b border-r last:border-r-0 border-neutral-200 dark:border-white/[0.08] bg-neutral-50 dark:bg-white/[0.03] px-4 py-2.5 text-left font-semibold text-[13px] tracking-tight">{children}</th>,
         td: ({ children }) => <td className="border-b border-r last:border-r-0 border-neutral-200 dark:border-white/[0.06] px-4 py-2.5">{children}</td>,
         strong: ({ children }) => <strong className="font-semibold text-neutral-900 dark:text-white">{children}</strong>,
-        a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline underline-offset-2 decoration-blue-400/40 hover:decoration-blue-400 transition-colors">{children}</a>,
+        a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer" className="text-brand-600 dark:text-brand-400 underline underline-offset-2 decoration-brand-400/40 hover:decoration-brand-400 transition-colors">{children}</a>,
         hr: () => <hr className="border-neutral-200 dark:border-white/[0.08] my-4" />,
         img: ({ src, alt }) => {
           const srcStr = typeof src === "string" ? src : undefined;
@@ -207,7 +200,7 @@ function MessageContent({ content }: { content: string }) {
             <div className="my-4">
               <img src={srcStr} alt={alt ?? "Generated image"} className="rounded-2xl max-w-full border border-neutral-200 dark:border-white/[0.08] shadow-sm" />
               {srcStr && (
-                <a href={srcStr} download="tatai-image.png" className="inline-flex items-center gap-1.5 mt-2 text-xs text-blue-500 hover:underline">
+                <a href={srcStr} download="tatai-image.png" className="inline-flex items-center gap-1.5 mt-2 text-xs text-brand-500 hover:underline">
                   <Download className="w-3 h-3" /> Download
                 </a>
               )}
@@ -245,7 +238,7 @@ function SessionRow({ s, activeSession, renamingId, renameValue, setRenameValue,
           onBlur={() => commitRename(s.id)}
           onKeyDown={e => { if (e.key === "Enter") commitRename(s.id); if (e.key === "Escape") { } }}
           onClick={e => e.stopPropagation()}
-          className="flex-1 bg-transparent border-b border-blue-500 outline-none text-[13px] text-neutral-900 dark:text-white"
+          className="flex-1 bg-transparent border-b border-brand-500 outline-none text-[13px] text-neutral-900 dark:text-white"
         />
       ) : (
         <span className="flex-1 truncate">{s.title}</span>
@@ -260,10 +253,25 @@ function SessionRow({ s, activeSession, renamingId, renameValue, setRenameValue,
   );
 }
 
+const subscribeNoop = () => () => {};
+
 export default function Home() {
   const router = useRouter();
   const { user, loading: authLoading, logout, setShowLogin } = useAuth();
   const { t, isRTL } = useTranslation();
+  // Which 4 suggestions to show. A random pick used during the first render
+  // gives the server and the browser different cards (hydration mismatch), so
+  // it is only applied once the page has hydrated.
+  const hydrated = useSyncExternalStore(subscribeNoop, () => true, () => false);
+  const [randomIdx] = useState(() => {
+    const order = Array.from({ length: 12 }, (_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    return order.slice(0, 4);
+  });
+  const suggestionIdx = hydrated ? randomIdx : null;
   const SUGGESTIONS = useMemo(() => {
     const pool = [
       { icon: Code, label: t.suggWriteCode, desc: t.suggWriteCodeDesc, prompt: "Help me write a Python script that reads a CSV file and calculates statistics." },
@@ -279,10 +287,8 @@ export default function Home() {
       { icon: Search, label: t.suggCompare, desc: t.suggCompareDesc, prompt: "Compare React vs Vue vs Angular for a new web project in 2026." },
       { icon: Zap, label: t.suggGenerateIdeas, desc: t.suggGenerateIdeasDesc, prompt: "Give me 10 creative content ideas for a tech YouTube channel." },
     ];
-    const shuffled = [...pool].sort(() => Math.random() - 0.5);
-    return shuffled.slice(0, 4);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return (suggestionIdx ?? [0, 1, 2, 3]).map((i) => pool[i]);
+  }, [t, suggestionIdx]);
   const [isPro, setIsPro] = useState(false);
 
   // Check Pro status from Supabase when user logs in
@@ -1301,7 +1307,7 @@ export default function Home() {
   }
 
   return (
-    <div className="flex h-full bg-white dark:bg-[#212121] overflow-hidden" dir={isRTL ? "rtl" : "ltr"}>
+    <div className="flex h-full bg-white dark:bg-ink-800 overflow-hidden" dir={isRTL ? "rtl" : "ltr"}>
 
       {/* ── Mobile backdrop ── */}
       {isMobile && sidebarOpen && (
@@ -1316,7 +1322,7 @@ export default function Home() {
         ${isMobile
           ? `fixed left-0 top-0 bottom-0 z-40 w-[272px] transform transition-transform duration-300 ease-out ${sidebarOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"}`
           : `${sidebarOpen ? "w-[256px]" : "w-0"} transition-all duration-200 overflow-hidden flex-shrink-0`}
-        flex flex-col bg-neutral-50 dark:bg-[#161616] h-full border-r border-neutral-200/60 dark:border-white/[0.05]
+        flex flex-col bg-neutral-50 dark:bg-ink-900 h-full border-r border-neutral-200/60 dark:border-white/[0.05]
       `}>
         {/* Sidebar header */}
         <div className="flex items-center justify-between px-4 py-3">
@@ -1351,7 +1357,7 @@ export default function Home() {
                   onClick={e => { e.stopPropagation(); setActiveProject(activeProject === p.id ? null : p.id); }}
                   className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left group ${
                     activeProject === p.id
-                      ? "bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400"
+                      ? "bg-brand-50 dark:bg-brand-500/10 text-brand-700 dark:text-brand-400"
                       : "text-neutral-600 dark:text-white/50 hover:bg-neutral-100 dark:hover:bg-white/[0.05] hover:text-neutral-900 dark:hover:text-white/80"
                   }`}
                 >
@@ -1384,7 +1390,7 @@ export default function Home() {
               <>
                 {activeProject && (
                   <div className="flex items-center gap-1.5 px-2 pb-1">
-                    <button onClick={() => setActiveProject(null)} className="text-[11px] text-blue-500 hover:underline">{t.backToChats}</button>
+                    <button onClick={() => setActiveProject(null)} className="text-[11px] text-brand-500 hover:underline">{t.backToChats}</button>
                     <span className="text-[11px] text-neutral-400 dark:text-white/25">/ {projects.find(p => p.id === activeProject)?.name}</span>
                   </div>
                 )}
@@ -1411,7 +1417,7 @@ export default function Home() {
           if (!s) return null;
           return (
             <div
-              className="fixed z-[200] bg-white dark:bg-[#232323] border border-neutral-200 dark:border-white/[0.08] rounded-xl shadow-xl py-1 w-44"
+              className="fixed z-[200] bg-white dark:bg-ink-800 border border-neutral-200 dark:border-white/[0.08] rounded-xl shadow-xl py-1 w-44"
               style={{ top: ctxMenu.y, left: ctxMenu.x }}
               onClick={e => e.stopPropagation()}
             >
@@ -1450,7 +1456,7 @@ export default function Home() {
           const x = Math.min(moveMenu.x, window.innerWidth - 192);
           return (
             <div
-              className="fixed z-[201] bg-white dark:bg-[#232323] border border-neutral-200 dark:border-white/[0.08] rounded-xl shadow-xl py-1 w-48"
+              className="fixed z-[201] bg-white dark:bg-ink-800 border border-neutral-200 dark:border-white/[0.08] rounded-xl shadow-xl py-1 w-48"
               style={{ top: moveMenu.y, left: x }}
               onClick={e => e.stopPropagation()}
             >
@@ -1468,7 +1474,7 @@ export default function Home() {
                   key={p.id}
                   onClick={() => moveSessionToProject(s.id, p.id)}
                   className={`w-full flex items-center gap-2.5 px-3 py-2 text-[13px] hover:bg-neutral-100 dark:hover:bg-white/[0.07] transition-colors ${
-                    s.projectId === p.id ? "text-blue-600 dark:text-blue-400 font-medium" : "text-neutral-700 dark:text-white/70"
+                    s.projectId === p.id ? "text-brand-600 dark:text-brand-400 font-medium" : "text-neutral-700 dark:text-white/70"
                   }`}
                 >
                   <span className="text-base">{p.icon}</span>
@@ -1479,7 +1485,7 @@ export default function Home() {
               <div className="my-1 mx-2 h-px bg-neutral-200 dark:bg-white/[0.06]" />
               <button
                 onClick={() => { setMoveMenu(null); setCtxMenu(null); setShowNewProject(true); }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors"
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors"
               >
                 <FolderPlus className="w-3.5 h-3.5" /> {t.newProject}
               </button>
@@ -1504,7 +1510,7 @@ export default function Home() {
             ))}
             <button
               onClick={() => { router.push("/upgrade"); closeSidebarOnMobile(); }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/[0.08] transition-colors text-left font-medium"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/[0.08] transition-colors text-left font-medium"
             >
               <Crown className="w-3.5 h-3.5 flex-shrink-0" />
               {t.upgrade}
@@ -1544,7 +1550,7 @@ export default function Home() {
                 {user.photoURL ? (
                   <img src={user.photoURL} alt="avatar" className="w-8 h-8 rounded-full flex-shrink-0 object-cover ring-1 ring-black/5 dark:ring-white/10" />
                 ) : (
-                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500 to-violet-600 flex items-center justify-center flex-shrink-0 shadow-sm">
+                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center flex-shrink-0 shadow-sm">
                     <span className="text-white text-[13px] font-semibold">{getDisplayName(user)[0].toUpperCase()}</span>
                   </div>
                 )}
@@ -1573,7 +1579,7 @@ export default function Home() {
 
       {/* ── Main area ── */}
       <main
-        className="flex-1 flex flex-col min-w-0 relative bg-white dark:bg-[#212121]"
+        className="flex-1 flex flex-col min-w-0 relative bg-white dark:bg-ink-800"
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDragOver={handleDragOver}
@@ -1581,10 +1587,10 @@ export default function Home() {
       >
         {/* ── Drop overlay ── */}
         {isDragging && (
-          <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-blue-500/10 dark:bg-blue-400/10 border-2 border-dashed border-blue-500 dark:border-blue-400 rounded-none pointer-events-none">
-            <div className="bg-white dark:bg-[#1e1e1e] rounded-2xl px-8 py-6 shadow-2xl border border-blue-200 dark:border-blue-500/30 flex flex-col items-center gap-3">
-              <div className="w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center">
-                <Paperclip className="w-7 h-7 text-blue-500" />
+          <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-brand-500/10 dark:bg-brand-400/10 border-2 border-dashed border-brand-500 dark:border-brand-400 rounded-none pointer-events-none">
+            <div className="bg-white dark:bg-ink-850 rounded-2xl px-8 py-6 shadow-2xl border border-brand-200 dark:border-brand-500/30 flex flex-col items-center gap-3">
+              <div className="w-14 h-14 rounded-2xl bg-brand-50 dark:bg-brand-500/10 flex items-center justify-center">
+                <Paperclip className="w-7 h-7 text-brand-500" />
               </div>
               <p className="text-[16px] font-bold text-neutral-900 dark:text-white">Drop files here</p>
               <p className="text-sm text-neutral-500 dark:text-neutral-400">Images, PDFs, code files — anything</p>
@@ -1593,7 +1599,7 @@ export default function Home() {
         )}
 
         {/* Top bar */}
-        <header className="flex items-center gap-2 px-3 py-2.5 border-b border-neutral-100 dark:border-white/[0.04]">
+        <header className="flex items-center gap-2 px-3 py-2.5">
           {/* Left: sidebar toggle */}
           <button
             onClick={() => setSidebarOpen((v) => !v)}
@@ -1617,7 +1623,7 @@ export default function Home() {
               {modelDropOpen && (
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setModelDropOpen(false)} />
-                  <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 z-40 w-[230px] bg-white dark:bg-[#1c1c1c] border border-neutral-200 dark:border-white/[0.08] rounded-2xl shadow-xl overflow-hidden">
+                  <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 z-40 w-[230px] bg-white dark:bg-ink-850 border border-neutral-200 dark:border-white/[0.08] rounded-2xl shadow-xl overflow-hidden">
                     <div className="px-3 py-2.5 border-b border-neutral-100 dark:border-white/[0.05]">
                       <p className="text-[11px] font-semibold text-neutral-400 dark:text-neutral-500 uppercase tracking-wider">Choose model</p>
                     </div>
@@ -1646,8 +1652,8 @@ export default function Home() {
                               <p className="text-[13px] font-semibold text-neutral-800 dark:text-white/80">{m.fullName}</p>
                               <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
                                 m.badge === "Fast" ? "bg-amber-100 dark:bg-amber-400/10 text-amber-600 dark:text-amber-400" :
-                                m.badge === "Default" ? "bg-blue-100 dark:bg-blue-400/10 text-blue-600 dark:text-blue-400" :
-                                "bg-violet-100 dark:bg-violet-400/10 text-violet-600 dark:text-violet-400"
+                                m.badge === "Default" ? "bg-brand-100 dark:bg-brand-400/10 text-brand-600 dark:text-brand-400" :
+                                "bg-brand-100 dark:bg-brand-400/10 text-brand-600 dark:text-brand-400"
                               }`}>{m.badge}</span>
                             </div>
                             <p className="text-[11px] text-neutral-400 dark:text-neutral-500">{t[m.descKey as keyof typeof t]}</p>
@@ -1655,7 +1661,7 @@ export default function Home() {
                           {locked ? (
                             <Crown className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
                           ) : isActive ? (
-                            <Check className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
+                            <Check className="w-3.5 h-3.5 text-brand-500 flex-shrink-0" />
                           ) : null}
                         </button>
                       );
@@ -1671,7 +1677,7 @@ export default function Home() {
             {!isPro && (
               <button
                 onClick={() => router.push("/upgrade")}
-                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white text-[12px] font-semibold hover:opacity-90 transition-opacity shadow-sm shadow-violet-500/20"
+                className="hidden sm:flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-brand-50 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300 text-[12.5px] font-medium hover:bg-brand-100 dark:hover:bg-brand-500/25 transition-colors"
               >
                 <Crown className="w-3 h-3" />
                 {t.upgrade}
@@ -1689,55 +1695,26 @@ export default function Home() {
         </header>
 
         {/* Messages / Welcome */}
-        <div className="flex-1 overflow-y-auto">
+        <div className={`overflow-y-auto ${messages.length === 0 ? "flex-1 sm:flex-[0.72]" : "flex-1"}`}>
           {messages.length === 0 ? (
-            /* ── Welcome screen ── */
-            <div className="flex flex-col items-center justify-center min-h-full px-4 pb-40 pt-10">
-              <div className="relative mb-7 flex items-center justify-center">
-                <div className="absolute w-36 h-36 rounded-full bg-blue-500/10 dark:bg-blue-400/[0.08] blur-3xl" />
-                <div className="relative w-[62px] h-[62px] rounded-[18px] bg-gradient-to-br from-blue-500 via-blue-600 to-violet-600 flex items-center justify-center shadow-xl shadow-blue-500/30 dark:shadow-blue-500/20">
-                  <TataILogo className="w-8 h-8" />
-                </div>
-              </div>
-              <h1 className="text-[28px] sm:text-[38px] font-bold tracking-tight text-neutral-900 dark:text-white mb-2.5 text-center leading-[1.15]">
+            /* ── Welcome screen: greeting sits directly above the composer ── */
+            <div className="flex flex-col items-center justify-end min-h-full px-4 pb-5 sm:pb-7 pt-10">
+              <TataILogo className="w-10 h-10 mb-5" />
+              <h1 className="text-[26px] sm:text-[34px] font-semibold tracking-[-0.02em] text-neutral-900 dark:text-white text-center leading-[1.15]">
                 {t.howCanIHelp}
               </h1>
-              <p className="text-neutral-500 dark:text-neutral-400 text-[14px] sm:text-[15px] mb-10 text-center font-normal max-w-[360px] leading-relaxed">
+              <p className="text-neutral-500 dark:text-white/45 text-[14px] sm:text-[15px] mt-2 text-center max-w-[380px] leading-relaxed">
                 {t.alwaysReady}
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-[560px]">
-                {SUGGESTIONS.map(({ icon: Icon, label, desc, prompt }) => {
-                  const accent = getSuggestionAccent(Icon);
-                  return (
-                    <button
-                      key={label}
-                      onClick={() => { const id = Date.now().toString(); setSessions((p) => [{ id, title: prompt.slice(0, 40) }, ...p]); setActiveSession(id); sendMessage({ text: prompt }); }}
-                      className="flex items-center gap-3.5 p-4 rounded-2xl border border-neutral-200/70 dark:border-white/[0.06] bg-white/60 dark:bg-white/[0.025] hover:bg-white dark:hover:bg-white/[0.055] hover:border-neutral-200 dark:hover:border-white/[0.1] hover:shadow-md dark:hover:shadow-[0_4px_16px_rgba(0,0,0,0.25)] active:scale-[0.98] transition-all text-left group"
-                    >
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 transition-all ${accent.iconBg}`}>
-                        <Icon className={`w-[18px] h-[18px] transition-colors ${accent.iconCls}`} />
-                      </div>
-                      <div>
-                        <p className="text-[13px] font-semibold text-neutral-800 dark:text-white/85 leading-tight">{label}</p>
-                        <p className="text-[12px] text-neutral-400 dark:text-white/30 mt-0.5 leading-tight">{desc}</p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
             </div>
           ) : (
             /* ── Conversation ── */
             <div className="max-w-[760px] mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-5 sm:space-y-6">
               {messages.map((m) => (
                 <div key={m.id} className={`flex gap-2.5 sm:gap-4 ${m.role === "user" ? "flex-row-reverse" : ""}`}>
-                  {/* Avatar */}
-                  {m.role === "assistant" ? (
+                  {/* Only the assistant gets a mark; your own messages are just the bubble */}
+                  {m.role === "assistant" && (
                     <TataILogo className="w-7 h-7 sm:w-8 sm:h-8 flex-shrink-0 mt-1" />
-                  ) : (
-                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-neutral-800 dark:bg-neutral-600 flex items-center justify-center flex-shrink-0 mt-1">
-                      <User className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white" />
-                    </div>
                   )}
 
                   <div className={`flex-1 min-w-0 ${m.role === "user" ? "flex justify-end" : ""}`}>
@@ -1773,7 +1750,7 @@ export default function Home() {
                           const ext = fileName ? fileName.split(".").pop()?.toUpperCase() : mime.split("/").pop()?.toUpperCase();
 
                           return (
-                            <div key={i} className="flex items-center gap-3 bg-neutral-100 dark:bg-[#2a2a2a] border border-neutral-200/70 dark:border-white/[0.07] rounded-2xl rounded-tr-sm px-3.5 py-2.5 min-w-[160px] max-w-[260px]">
+                            <div key={i} className="flex items-center gap-3 bg-neutral-100 dark:bg-ink-750 border border-neutral-200/70 dark:border-white/[0.07] rounded-2xl rounded-tr-sm px-3.5 py-2.5 min-w-[160px] max-w-[260px]">
                               <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${info.bg}`}>
                                 <span className="text-[18px] leading-none">{info.icon}</span>
                               </div>
@@ -1793,14 +1770,14 @@ export default function Home() {
                             .trim();
                           if (!textContent) return null;
                           return (
-                            <div className="bg-neutral-100 dark:bg-[#2a2a2a] text-neutral-900 dark:text-white/90 rounded-2xl rounded-tr-sm px-4 py-3 text-[14px] leading-[1.6] whitespace-pre-wrap font-[400] tracking-[-0.01em] shadow-sm">
+                            <div className="bg-neutral-100 dark:bg-ink-750 text-neutral-900 dark:text-white/90 rounded-3xl px-4 py-2.5 text-[15px] leading-[1.6] whitespace-pre-wrap max-w-[85%]">
                               {textContent}
                             </div>
                           );
                         })()}
                       </div>
                     ) : (
-                      <div className="text-neutral-800 dark:text-neutral-100 text-[14.5px] leading-[1.7] tracking-[-0.01em] group">
+                      <div className="text-neutral-800 dark:text-neutral-100 text-[15px] leading-[1.7] group">
                         <MessageContent content={m.parts.filter(p => p.type === "text").map(p => p.type === "text" ? p.text : "").join("")} />
                         <MessageActions
                           text={m.parts.filter(p => p.type === "text").map(p => p.type === "text" ? p.text : "").join("")}
@@ -1818,15 +1795,11 @@ export default function Home() {
                 </div>
               ))}
 
-              {/* Typing indicator */}
+              {/* Thinking indicator */}
               {isLoading && status === "submitted" && (
-                <div className="flex gap-2.5 sm:gap-4">
-                  <TataILogo className="w-7 h-7 sm:w-8 sm:h-8 flex-shrink-0 mt-1" />
-                  <div className="flex items-center gap-[5px] bg-neutral-100 dark:bg-white/[0.06] rounded-2xl rounded-tl-sm px-4 py-3">
-                    {[0, 1, 2].map((i) => (
-                      <span key={i} className="w-1.5 h-1.5 rounded-full bg-neutral-400 dark:bg-neutral-400 animate-bounce" style={{ animationDelay: `${i * 160}ms` }} />
-                    ))}
-                  </div>
+                <div className="flex items-center gap-2.5 sm:gap-4" role="status" aria-label="tatAI is thinking">
+                  <TataILogo className="w-7 h-7 sm:w-8 sm:h-8 flex-shrink-0" />
+                  <span className="thinking-dot w-3 h-3 rounded-full bg-neutral-800 dark:bg-white" />
                 </div>
               )}
               <div ref={messagesEndRef} />
@@ -1835,9 +1808,9 @@ export default function Home() {
         </div>
 
         {/* ── Input bar ── */}
-        <div className={`px-3 sm:px-4 pb-4 sm:pb-6 pt-2 ${messages.length === 0 ? "absolute bottom-0 left-0 right-0" : ""}`}>
+        <div className={`px-3 sm:px-4 pt-2 ${messages.length === 0 ? "pb-3" : "pb-4 sm:pb-6"}`}>
           <div className="max-w-[760px] mx-auto">
-            <div className="bg-white dark:bg-[#2a2a2a] border border-neutral-200/80 dark:border-white/[0.09] rounded-2xl shadow-[0_2px_8px_rgba(0,0,0,0.06)] dark:shadow-[0_2px_12px_rgba(0,0,0,0.3)] focus-within:border-blue-400/60 dark:focus-within:border-blue-500/30 focus-within:shadow-[0_2px_16px_rgba(59,130,246,0.1)] dark:focus-within:shadow-[0_2px_16px_rgba(59,130,246,0.07)] transition-all duration-150">
+            <div className="bg-white dark:bg-ink-750 border border-neutral-200 dark:border-white/[0.08] rounded-[26px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_-12px_rgba(0,0,0,0.12)] dark:shadow-none focus-within:border-neutral-300 dark:focus-within:border-white/[0.16] transition-colors overflow-hidden">
 
               {/* Attachment previews */}
               {attachments.length > 0 && (
@@ -1913,14 +1886,14 @@ export default function Home() {
                   {inlineTranscript ? (
                     <button
                       onClick={sendInlineTranscript}
-                      className="w-8 h-8 rounded-full bg-blue-600 hover:bg-blue-700 flex items-center justify-center flex-shrink-0 transition-colors"
+                      className="w-8 h-8 rounded-full bg-brand-600 hover:bg-brand-700 flex items-center justify-center flex-shrink-0 transition-colors"
                     >
                       <Check className="w-4 h-4 text-white" />
                     </button>
                   ) : (
                     <button
                       onClick={stopInlineRecording}
-                      className="w-8 h-8 rounded-full bg-blue-600 hover:bg-blue-700 flex items-center justify-center flex-shrink-0 transition-colors"
+                      className="w-8 h-8 rounded-full bg-brand-600 hover:bg-brand-700 flex items-center justify-center flex-shrink-0 transition-colors"
                     >
                       <Check className="w-4 h-4 text-white" />
                     </button>
@@ -1935,7 +1908,7 @@ export default function Home() {
                 onKeyDown={handleKeyDown}
                 placeholder={attachments.length > 0 ? "Add a message or just send the file..." : t.messagePlaceholder}
                 rows={1}
-                className="w-full resize-none bg-transparent text-neutral-900 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-500 text-[14.5px] leading-relaxed tracking-[-0.01em] px-4 pt-3.5 pb-12 focus:outline-none min-h-[56px] max-h-[200px]"
+                className="w-full resize-none bg-transparent text-neutral-900 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-500 text-[15px] leading-relaxed px-4 sm:px-5 pt-4 pb-12 focus:outline-none min-h-[56px] max-h-[200px]"
               />
               )}
 
@@ -1983,8 +1956,8 @@ export default function Home() {
                     title="Record voice"
                     className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
                       inlineRecording
-                        ? "bg-blue-500 text-white animate-pulse"
-                        : "text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-white/[0.08] hover:text-blue-500 dark:hover:text-blue-400"
+                        ? "bg-brand-500 text-white animate-pulse"
+                        : "text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-white/[0.08] hover:text-brand-500 dark:hover:text-brand-400"
                     }`}
                   >
                     <Mic className="w-[17px] h-[17px]" />
@@ -1995,26 +1968,26 @@ export default function Home() {
                     <button
                       onClick={() => setShowVoiceMenu(v => !v)}
                       title="Voice or Video call"
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-white/[0.08] hover:text-blue-500 dark:hover:text-blue-400 transition-colors"
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-white/[0.08] hover:text-brand-500 dark:hover:text-brand-400 transition-colors"
                     >
                       <svg className="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.9 12.87 19.79 19.79 0 0 1 1.92 4.27 2 2 0 0 1 3.9 2.1h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
                       </svg>
                     </button>
                     {showVoiceMenu && (
-                      <div className="absolute bottom-full right-0 mb-2 bg-white dark:bg-[#1a1a1a] border border-neutral-200 dark:border-white/[0.08] rounded-xl shadow-xl py-1 min-w-[160px] z-50">
+                      <div className="absolute bottom-full right-0 mb-2 bg-white dark:bg-ink-850 border border-neutral-200 dark:border-white/[0.08] rounded-xl shadow-xl py-1 min-w-[160px] z-50">
                         <button
                           onClick={() => startVoiceMode(false)}
                           className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-neutral-700 dark:text-white/70 hover:bg-neutral-50 dark:hover:bg-white/[0.05] transition-colors"
                         >
-                          <Mic className="w-4 h-4 text-blue-500" />
+                          <Mic className="w-4 h-4 text-brand-500" />
                           Voice Call
                         </button>
                         <button
                           onClick={() => startVoiceMode(true)}
                           className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-neutral-700 dark:text-white/70 hover:bg-neutral-50 dark:hover:bg-white/[0.05] transition-colors"
                         >
-                          <Video className="w-4 h-4 text-blue-500" />
+                          <Video className="w-4 h-4 text-brand-500" />
                           Video Call
                         </button>
                       </div>
@@ -2026,18 +1999,19 @@ export default function Home() {
                     disabled={(!input.trim() && attachments.length === 0) || isLoading}
                     className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
                       (input.trim() || attachments.length > 0) && !isLoading
-                        ? "bg-neutral-900 dark:bg-white hover:bg-neutral-700 dark:hover:bg-neutral-200"
-                        : "bg-neutral-200 dark:bg-neutral-600 cursor-not-allowed"
+                        ? "bg-brand-600 hover:bg-brand-700"
+                        : "bg-neutral-200 dark:bg-white/[0.08] cursor-not-allowed"
                     }`}
+                    aria-label="Send message"
                   >
-                    <Send className={`w-3.5 h-3.5 ${(input.trim() || attachments.length > 0) && !isLoading ? "text-white dark:text-neutral-900" : "text-neutral-400"}`} />
+                    <ArrowUp className={`w-4 h-4 ${(input.trim() || attachments.length > 0) && !isLoading ? "text-white" : "text-neutral-400 dark:text-white/30"}`} strokeWidth={2.25} />
                   </button>
                 </div>
               </div>
             </div>
             <p className="text-center text-neutral-400 dark:text-neutral-500/60 text-[11px] mt-2 tracking-wide">
               {(() => {
-                if (typeof window === "undefined") return t.disclaimer;
+                if (!hydrated) return t.disclaimer; // localStorage counts only after hydration
                 if (!user) {
                   const n = 4 - parseInt(localStorage.getItem("tatai_guest_msgs") ?? "0");
                   return n > 0 ? `${n} free message${n !== 1 ? "s" : ""} left — sign in for more` : t.disclaimer;
@@ -2056,9 +2030,28 @@ export default function Home() {
           </div>
         </div>
 
+        {/* ── Starting points, under the composer on the empty screen ── */}
+        {messages.length === 0 && (
+          <div className="sm:flex-1 px-3 sm:px-4 pb-4">
+            <div className={`max-w-[760px] mx-auto flex sm:flex-wrap sm:justify-center gap-2 overflow-x-auto sm:overflow-visible pb-1 transition-opacity duration-200 ${suggestionIdx ? "opacity-100" : "opacity-0"}`}>
+              {SUGGESTIONS.map(({ icon: Icon, label, desc, prompt }) => (
+                <button
+                  key={label}
+                  title={desc}
+                  onClick={() => { const id = Date.now().toString(); setSessions((p) => [{ id, title: prompt.slice(0, 40) }, ...p]); setActiveSession(id); sendMessage({ text: prompt }); }}
+                  className="flex-shrink-0 flex items-center gap-2 pl-3 pr-3.5 py-2 rounded-full border border-neutral-200 dark:border-white/[0.09] text-[13px] text-neutral-600 dark:text-white/65 hover:bg-neutral-100 dark:hover:bg-white/[0.06] hover:text-neutral-900 dark:hover:text-white active:scale-[0.98] transition-colors"
+                >
+                  <Icon className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* ── Voice / Video Call Overlay ── */}
         {voiceActive && (
-          <div className="fixed inset-0 z-50 flex flex-col select-none bg-[#111]">
+          <div className="fixed inset-0 z-50 flex flex-col select-none bg-ink-900">
 
             {voiceIsVideo ? (
               /* ── VIDEO MODE: fullscreen camera ── */
@@ -2079,7 +2072,7 @@ export default function Home() {
                     <span className="text-white text-sm font-semibold">tatAI</span>
                   </div>
                   <div className="flex items-center gap-1.5 bg-black/40 backdrop-blur-sm rounded-full px-3 py-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-brand-400 animate-pulse" />
                     <span className="text-white/70 text-xs font-mono tabular-nums">
                       {String(Math.floor(voiceSeconds / 60)).padStart(2, "0")}:{String(voiceSeconds % 60).padStart(2, "0")}
                     </span>
@@ -2093,13 +2086,13 @@ export default function Home() {
                     style={{
                       background: "linear-gradient(135deg, #1d4ed8, #2563eb)",
                       borderColor: voiceSpeaking ? "#2563eb" : "rgba(255,255,255,0.15)",
-                      boxShadow: voiceSpeaking ? "0 0 20px rgba(37,99,235,0.6)" : "0 4px 20px rgba(0,0,0,0.4)",
+                      boxShadow: voiceSpeaking ? "0 0 20px rgba(107,78,255,0.6)" : "0 4px 20px rgba(0,0,0,0.4)",
                     }}
                   >
                     <TataILogo className="w-10 h-10" />
                   </div>
                   {/* Status badge */}
-                  <div className={`mt-1.5 flex items-center justify-center gap-1.5 rounded-full py-0.5 px-2 ${voiceSpeaking ? "bg-blue-600" : voiceListening ? "bg-[#2563eb]/80" : "bg-black/50"}`}>
+                  <div className={`mt-1.5 flex items-center justify-center gap-1.5 rounded-full py-0.5 px-2 ${voiceSpeaking ? "bg-brand-600" : voiceListening ? "bg-brand-600/80" : "bg-black/50"}`}>
                     <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                     <span className="text-white text-[10px] font-semibold">{voiceSpeaking ? "Speaking" : voiceListening ? "Listening" : "Ready"}</span>
                   </div>
@@ -2108,7 +2101,7 @@ export default function Home() {
                 {/* Transcript overlay */}
                 {voiceTranscript && (
                   <div className="absolute bottom-28 left-5 right-36 z-10">
-                    <p className="text-white/80 text-sm italic bg-black/40 backdrop-blur-sm rounded-xl px-3 py-2 leading-snug">"{voiceTranscript}"</p>
+                    <p className="text-white/80 text-sm italic bg-black/40 backdrop-blur-sm rounded-xl px-3 py-2 leading-snug">&ldquo;{voiceTranscript}&rdquo;</p>
                   </div>
                 )}
 
@@ -2144,7 +2137,7 @@ export default function Home() {
                     <span className="text-white/70 text-sm font-bold tracking-tight">tatAI</span>
                   </div>
                   <div className="flex items-center gap-1.5 bg-white/[0.05] border border-white/[0.07] rounded-full px-3 py-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-brand-400 animate-pulse" />
                     <span className="text-white/40 text-xs font-mono tabular-nums">
                       {String(Math.floor(voiceSeconds / 60)).padStart(2, "0")}:{String(voiceSeconds % 60).padStart(2, "0")}
                     </span>
@@ -2157,8 +2150,8 @@ export default function Home() {
                     {/* Pulse rings — brand blue only */}
                     {(voiceListening || voiceSpeaking) && (
                       <>
-                        <div className="call-ring-1" style={{ borderColor: "rgba(37,99,235,0.5)" }} />
-                        <div className="call-ring-2" style={{ borderColor: "rgba(37,99,235,0.3)" }} />
+                        <div className="call-ring-1" style={{ borderColor: "rgba(107,78,255,0.5)" }} />
+                        <div className="call-ring-2" style={{ borderColor: "rgba(107,78,255,0.3)" }} />
                       </>
                     )}
                     {/* Avatar circle */}
@@ -2167,8 +2160,8 @@ export default function Home() {
                       style={{
                         background: "linear-gradient(135deg, #1d4ed8, #2563eb, #3b82f6)",
                         boxShadow: (voiceListening || voiceSpeaking)
-                          ? "0 0 0 0px rgba(37,99,235,0), 0 0 60px rgba(37,99,235,0.5)"
-                          : "0 0 30px rgba(37,99,235,0.2)",
+                          ? "0 0 0 0px rgba(107,78,255,0), 0 0 60px rgba(107,78,255,0.5)"
+                          : "0 0 30px rgba(107,78,255,0.2)",
                       }}
                     >
                       <TataILogo className="w-16 h-16" />
@@ -2195,7 +2188,7 @@ export default function Home() {
                       </p>
                     </div>
                     {voiceTranscript && (
-                      <p className="text-white/25 text-xs mt-4 max-w-[260px] mx-auto italic leading-relaxed">"{voiceTranscript}"</p>
+                      <p className="text-white/25 text-xs mt-4 max-w-[260px] mx-auto italic leading-relaxed">&ldquo;{voiceTranscript}&rdquo;</p>
                     )}
                   </div>
                 </div>
@@ -2230,20 +2223,20 @@ export default function Home() {
       {/* ── Guest limit modal: must log in ── */}
       {showLimitModal === "login" && (
         <div className="fixed inset-0 z-[300] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setShowLimitModal(null)}>
-          <div className="bg-white dark:bg-[#1e1e1e] rounded-t-2xl sm:rounded-2xl shadow-2xl p-6 w-full sm:w-[380px] border-t sm:border border-neutral-200 dark:border-white/[0.08]" onClick={e => e.stopPropagation()}>
+          <div className="bg-white dark:bg-ink-850 rounded-t-2xl sm:rounded-2xl shadow-2xl p-6 w-full sm:w-[380px] border-t sm:border border-neutral-200 dark:border-white/[0.08]" onClick={e => e.stopPropagation()}>
             <div className="flex flex-col items-center text-center gap-2 mb-5">
-              <div className="w-14 h-14 rounded-2xl bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center mb-1">
-                <LogIn className="w-7 h-7 text-blue-600 dark:text-blue-400" />
+              <div className="w-14 h-14 rounded-2xl bg-brand-50 dark:bg-brand-500/10 flex items-center justify-center mb-1">
+                <LogIn className="w-7 h-7 text-brand-600 dark:text-brand-400" />
               </div>
-              <h2 className="text-lg font-bold text-neutral-900 dark:text-white">You've reached the free limit</h2>
+              <h2 className="text-lg font-bold text-neutral-900 dark:text-white">You&apos;ve reached the free limit</h2>
               <p className="text-sm text-neutral-500 dark:text-white/50 leading-relaxed">Sign in to get <span className="font-semibold text-neutral-700 dark:text-white/80">10 free messages</span>. Upgrade to Pro for unlimited access.</p>
             </div>
             <div className="flex flex-col gap-2">
               <button
                 onClick={() => { setShowLimitModal(null); setShowLogin(true); }}
-                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 transition-colors"
+                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 transition-colors"
               >
-                Sign in — it's free
+                Sign in — it&apos;s free
               </button>
               <button
                 onClick={() => setShowLimitModal(null)}
@@ -2259,30 +2252,40 @@ export default function Home() {
       {/* ── Free user limit modal: must upgrade ── */}
       {showLimitModal === "upgrade" && (
         <div className="fixed inset-0 z-[300] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setShowLimitModal(null)}>
-          <div className="bg-white dark:bg-[#1e1e1e] rounded-t-2xl sm:rounded-2xl shadow-2xl p-6 w-full sm:w-[380px] border-t sm:border border-neutral-200 dark:border-white/[0.08]" onClick={e => e.stopPropagation()}>
+          <div className="bg-white dark:bg-ink-850 rounded-t-2xl sm:rounded-2xl shadow-2xl p-6 w-full sm:w-[400px] border-t sm:border border-neutral-200 dark:border-white/[0.08]" onClick={e => e.stopPropagation()}>
             <div className="flex flex-col items-center text-center gap-2 mb-5">
-              <div className="w-14 h-14 rounded-2xl bg-violet-50 dark:bg-violet-500/10 flex items-center justify-center mb-1">
-                <Crown className="w-7 h-7 text-violet-600 dark:text-violet-400" />
+              <div className="w-14 h-14 rounded-2xl bg-brand-50 dark:bg-brand-500/10 flex items-center justify-center mb-1">
+                <Crown className="w-7 h-7 text-brand-600 dark:text-brand-400" />
               </div>
               <h2 className="text-lg font-bold text-neutral-900 dark:text-white">You&apos;ve used all 10 free messages</h2>
               {msgLimitResetAt ? (
                 <p className="text-sm text-neutral-500 dark:text-white/50 leading-relaxed">
-                  Come back in <span className="font-semibold text-neutral-700 dark:text-white/80">{formatTimeRemaining(msgLimitResetAt)}</span> for 10 more free messages, or upgrade to Pro for unlimited access.
+                  Free resets in <span className="font-semibold text-neutral-700 dark:text-white/80">{formatTimeRemaining(msgLimitResetAt)}</span> — or go Pro now and never wait again.
                 </p>
               ) : (
-                <p className="text-sm text-neutral-500 dark:text-white/50 leading-relaxed">Upgrade to <span className="font-semibold text-violet-600 dark:text-violet-400">tatAI Pro</span> for unlimited messages, priority access, and all models.</p>
+                <p className="text-sm text-neutral-500 dark:text-white/50 leading-relaxed">
+                  Upgrade to <span className="font-semibold text-brand-600 dark:text-brand-400">tatAI Pro</span> for unlimited messages + Orion.
+                </p>
               )}
-              <div className="flex items-baseline gap-1 mt-1">
-                <span className="text-2xl font-bold text-neutral-900 dark:text-white">$9.99</span>
-                <span className="text-sm text-neutral-400">/month</span>
+              <div className="w-full mt-3 grid grid-cols-2 gap-2 text-left">
+                <div className="rounded-xl border border-neutral-200 dark:border-white/[0.08] p-3">
+                  <p className="text-[11px] text-neutral-400 mb-1">Monthly</p>
+                  <p className="text-lg font-bold text-neutral-900 dark:text-white">$9.99<span className="text-xs font-medium text-neutral-400">/mo</span></p>
+                </div>
+                <div className="rounded-xl border border-brand-300 dark:border-brand-500/40 bg-brand-50 dark:bg-brand-500/10 p-3 relative">
+                  <span className="absolute -top-2 right-2 text-[10px] font-bold bg-emerald-500 text-white px-1.5 py-0.5 rounded-full">SAVE 33%</span>
+                  <p className="text-[11px] text-brand-600 dark:text-brand-300 mb-1">Yearly</p>
+                  <p className="text-lg font-bold text-neutral-900 dark:text-white">$79.99<span className="text-xs font-medium text-neutral-400">/yr</span></p>
+                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">Only $6.67/mo</p>
+                </div>
               </div>
             </div>
             <div className="flex flex-col gap-2">
               <button
                 onClick={() => { setShowLimitModal(null); router.push("/upgrade"); }}
-                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-violet-600 hover:bg-violet-700 transition-colors"
+                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 transition-colors"
               >
-                Upgrade to Pro
+                Upgrade to Pro — best value yearly
               </button>
               {msgLimitResetAt && (
                 <button
@@ -2306,7 +2309,7 @@ export default function Home() {
       {/* ── New Project Modal ── */}
       {showNewProject && (
         <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setShowNewProject(false)}>
-          <div className="bg-white dark:bg-[#1e1e1e] rounded-2xl shadow-2xl p-6 w-[340px] border border-neutral-200 dark:border-white/[0.08]" onClick={e => e.stopPropagation()}>
+          <div className="bg-white dark:bg-ink-850 rounded-2xl shadow-2xl p-6 w-[340px] border border-neutral-200 dark:border-white/[0.08]" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-5">
               <h2 className="text-base font-bold text-neutral-900 dark:text-white">New Project</h2>
               <button onClick={() => setShowNewProject(false)} className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-neutral-100 dark:hover:bg-white/[0.08] transition-colors text-neutral-400">
@@ -2323,7 +2326,7 @@ export default function Home() {
                 onChange={e => setNewProjectName(e.target.value)}
                 onKeyDown={e => { if (e.key === "Enter") createProject(); }}
                 placeholder="Project name"
-                className="flex-1 bg-neutral-100 dark:bg-white/[0.06] border border-transparent focus:border-blue-500 rounded-xl px-3 py-2.5 text-sm text-neutral-900 dark:text-white placeholder-neutral-400 dark:placeholder-white/30 outline-none transition-colors"
+                className="flex-1 bg-neutral-100 dark:bg-white/[0.06] border border-transparent focus:border-brand-500 rounded-xl px-3 py-2.5 text-sm text-neutral-900 dark:text-white placeholder-neutral-400 dark:placeholder-white/30 outline-none transition-colors"
               />
             </div>
 
@@ -2335,7 +2338,7 @@ export default function Home() {
                   onClick={() => setNewProjectIcon(icon)}
                   className={`w-9 h-9 flex items-center justify-center text-xl rounded-xl transition-all ${
                     newProjectIcon === icon
-                      ? "bg-blue-100 dark:bg-blue-500/20 ring-2 ring-blue-500"
+                      ? "bg-brand-100 dark:bg-brand-500/20 ring-2 ring-brand-500"
                       : "bg-neutral-100 dark:bg-white/[0.06] hover:bg-neutral-200 dark:hover:bg-white/[0.10]"
                   }`}
                 >
@@ -2352,7 +2355,7 @@ export default function Home() {
               <button
                 onClick={createProject}
                 disabled={!newProjectName.trim()}
-                className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 Create
               </button>

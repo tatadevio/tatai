@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { IBM_Plex_Sans, IBM_Plex_Sans_Arabic, IBM_Plex_Mono } from "next/font/google";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AuthProvider } from "@/context/AuthContext";
 import { AuthModal } from "@/components/AuthModal";
@@ -8,18 +8,31 @@ import { VisitorBeacon } from "@/components/VisitorBeacon";
 import { AndroidAppBanner } from "@/components/AndroidAppBanner";
 import "./globals.css";
 
-const inter = Inter({
-  variable: "--font-inter",
+// One family for both scripts the product speaks: Latin and Arabic share the same design.
+const plex = IBM_Plex_Sans({
+  variable: "--font-plex",
   subsets: ["latin"],
   display: "swap",
-  weight: ["300", "400", "500", "600", "700", "800"],
+  weight: ["400", "500", "600", "700"],
+});
+const plexArabic = IBM_Plex_Sans_Arabic({
+  variable: "--font-plex-arabic",
+  subsets: ["arabic"],
+  display: "swap",
+  weight: ["400", "500", "600", "700"],
+});
+const plexMono = IBM_Plex_Mono({
+  variable: "--font-plex-mono",
+  subsets: ["latin"],
+  display: "swap",
+  weight: ["400", "500"],
 });
 
 const APP_URL = "https://www.tatai.cloud";
 const APP_NAME = "tatAI";
 const APP_TITLE = "tatAI — Your AI Assistant";
 const APP_DESC =
-  "tatAI is a powerful AI assistant built by tatadev LLC. Write code, research topics, draft content, and brainstorm ideas — all with one smart AI.";
+  "tatAI is an AI assistant product by tatadev LLC. Chat, write, code, research, and brainstorm — with simple free and Pro plans.";
 const APP_KEYWORDS = [
   "tatAI",
   "tatai.cloud",
@@ -166,7 +179,7 @@ export const viewport: Viewport = {
   maximumScale: 1,
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
+    { media: "(prefers-color-scheme: dark)", color: "#1c1c21" },
   ],
 };
 
@@ -174,7 +187,7 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${inter.variable} h-full antialiased`} suppressHydrationWarning>
+    <html lang="en" className={`${plex.variable} ${plexArabic.variable} ${plexMono.variable} h-full antialiased`} suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
@@ -184,7 +197,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
       </head>
-      <body className="h-full bg-white dark:bg-[#0a0a0a] text-neutral-900 dark:text-white transition-colors">
+      <body className="h-full bg-white dark:bg-ink-950 text-neutral-900 dark:text-white transition-colors">
         <ThemeProvider>
           <AuthProvider>
             {children}

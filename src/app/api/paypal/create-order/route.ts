@@ -1,33 +1,18 @@
-const PAYPAL_BASE = process.env.PAYPAL_MODE === "live"
-  ? "https://api-m.paypal.com"
-  : "https://api-m.sandbox.paypal.com";
+import { APP_URL, PAYPAL_BASE, PLANS, getAccessToken, type PlanBilling } from "@/lib/paypal";
 
-const APP_URL = (process.env.NEXT_PUBLIC_APP_URL ?? "https://www.tatai.cloud").trim();
-
-async function getAccessToken() {
-  const clientId = (process.env.PAYPAL_CLIENT_ID ?? "").trim();
-  const secret = (process.env.PAYPAL_CLIENT_SECRET ?? "").trim();
-  if (!clientId || !secret) {
-    console.error("PayPal credentials not configured");
-    return null;
-  }
-  const res = await fetch(`${PAYPAL_BASE}/v1/oauth2/token`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Authorization: `Basic ${Buffer.from(`${clientId}:${secret}`).toString("base64")}`,
-    },
-    body: "grant_type=client_credentials",
-  });
-  const data = await res.json();
-  if (!data.access_token) {
-    console.error("PayPal token error:", JSON.stringify(data));
-  }
-  return (data.access_token as string | undefined) ?? null;
-}
-
-export async function POST() {
+/**
+ * One-time payment for a prepaid Pro period (1 month / 1 year, no auto-renewal).
+ * Used until PayPal billing plans are configured — see create-subscription.
+ */
+export async function POST(req: Request) {
   try {
+    let billing: PlanBilling = "monthly";
+    try {
+      const body = await req.json();
+      if (body?.plan === "yearly") billing = "yearly";
+    } catch { /* empty body = monthly */ }
+
+    const plan = PLANS[billing];
     const token = await getAccessToken();
     if (!token) {
       return Response.json({ error: "auth_failed" }, { status: 500 });
@@ -39,8 +24,9 @@ export async function POST() {
       body: JSON.stringify({
         intent: "CAPTURE",
         purchase_units: [{
-          amount: { currency_code: "USD", value: "9.99" },
-          description: "tatAI Pro — Monthly",
+          amount: { currency_code: "USD", value: plan.value },
+          description: plan.label,
+          custom_id: billing,
         }],
         application_context: {
           brand_name: "tatAI",
@@ -58,10 +44,9 @@ export async function POST() {
       return Response.json({ error: order.message ?? "order_failed" }, { status: 400 });
     }
 
-    // Find the approval URL from the links array
     const approvalUrl = order.links?.find((l: { rel: string }) => l.rel === "approve")?.href ?? null;
 
-    return Response.json({ id: order.id, approvalUrl });
+    return Response.json({ id: order.id, approvalUrl, plan: billing, amount: plan.value });
   } catch (err) {
     console.error("PayPal create-order exception:", err);
     return Response.json({ error: "exception" }, { status: 500 });
