@@ -4,6 +4,7 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import { memo, useRef, useEffect, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
+import { getFirebaseAuth } from "@/lib/firebase";
 import {
   Send, Plus, Code, FileText, Search, Zap, Crown,
   MessageSquare, Settings, Info, Shield, FileTerminal, Mail,
@@ -563,14 +564,28 @@ export default function Home() {
     };
   }, []);
 
+  const requestBodyRef = useRef({ model: activeModelDef.apiModel as string, language: chatLanguage });
+  useEffect(() => {
+    requestBodyRef.current = { model: activeModelDef.apiModel, language: chatLanguage };
+  }, [activeModelDef.apiModel, chatLanguage]);
+
   const { messages, sendMessage, status, setMessages } = useChat({
+    // The chat keeps the first transport it is given, so the sign-in token, model
+    // and language are read at the moment each message is sent, never at page load.
     transport: new DefaultChatTransport({
       api: "/api/chat",
-      headers: authTokenRef.current ? { Authorization: `Bearer ${authTokenRef.current}` } : {},
-      body: {
-        model: activeModelDef.apiModel,
-        language: chatLanguage,
+      headers: async (): Promise<Record<string, string>> => {
+        try {
+          const auth = getFirebaseAuth();
+          await auth.authStateReady(); // a message sent right after the page opens still goes out signed in
+          const token = (await auth.currentUser?.getIdToken()) ?? "";
+          authTokenRef.current = token;
+          return token ? { Authorization: `Bearer ${token}` } : {};
+        } catch {
+          return authTokenRef.current ? { Authorization: `Bearer ${authTokenRef.current}` } : {};
+        }
       },
+      body: () => requestBodyRef.current,
     }),
     // The server can refuse a message (limit reached, sign-in expired, outage).
     // Without this the message just sat there with no reply and no explanation.
@@ -1046,6 +1061,7 @@ export default function Home() {
 
   // Returns true if allowed to send, false if limit hit (shows modal)
   function checkMsgLimit(): boolean {
+    if (authLoading) return true; // sign-in not restored yet: the server decides
     if (!user) {
       const count = parseInt(localStorage.getItem("tatai_guest_msgs") ?? "0");
       if (count >= 4) {

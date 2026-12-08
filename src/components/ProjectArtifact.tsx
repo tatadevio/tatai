@@ -75,7 +75,9 @@ export function extractProject(markdown: string): string {
   }
 
   const named = blocks.filter((b) => b.name);
-  if (named.length < 2) return markdown;
+  // One web file still being written is the start of a project: show the card at once, not raw code.
+  const starting = named.length === 1 && !named[0].done && (!!WEB_LANG[named[0].lang] || named[0].name.startsWith("screens/"));
+  if (named.length < 2 && !starting) return markdown;
   const files: ProjectFile[] = named.map((b) => ({ lang: b.lang, path: b.name, code: b.code, done: b.done }));
   const spans = named.map((b) => b.span);
 
@@ -445,9 +447,9 @@ export function ProjectArtifact({ id }: { id: string }) {
         <div className="flex items-center gap-2 bg-neutral-100 dark:bg-ink-850 px-3 py-2 border-b border-neutral-200 dark:border-white/[0.08]">
           <span className="text-[13px] font-semibold text-neutral-800 dark:text-white/90 truncate">{title}</span>
           <span className="text-[11.5px] text-neutral-400 dark:text-white/35 shrink-0">{design ? `${screensOf(files).length} screens` : `${files.length} files`}</span>
-          {complete || design ? (
+          {files.length > 0 ? (
             <div className="ml-1 inline-flex p-0.5 rounded-lg bg-neutral-200/70 dark:bg-white/[0.06]" role="tablist" aria-label="View">
-              <button role="tab" aria-selected={view === "preview"} onClick={() => setView("preview")} className={tab(view === "preview")}>{design ? <LayoutGrid className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} {design ? "Canvas" : "Preview"}</button>
+              <button role="tab" aria-selected={view === "preview"} onClick={() => setView("preview")} className={tab(view === "preview")}>{design ? <LayoutGrid className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} {design ? "Canvas" : complete ? "Preview" : "Progress"}</button>
               <button role="tab" aria-selected={view === "files"} onClick={() => setView("files")} className={tab(view === "files")}><Code2 className="w-3.5 h-3.5" /> Files</button>
             </div>
           ) : null}
@@ -465,6 +467,17 @@ export function ProjectArtifact({ id }: { id: string }) {
 
         {design && view === "preview" ? (
           <DesignBoard id={id} files={files} />
+        ) : !complete && view === "preview" ? (
+          // While the files are being written: what is done and what is in progress, not a wall of code.
+          <ul className="px-4 py-3 space-y-1.5 bg-neutral-50 dark:bg-ink-850" role="status" aria-label="Progress">
+            {files.map((f) => (
+              <li key={f.path} className="flex items-center gap-2.5 text-[13px]">
+                {f.done ? <Check className="w-3.5 h-3.5 shrink-0 text-emerald-500" /> : <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin text-brand-500" />}
+                <span className={`font-mono text-[12.5px] truncate ${f.done ? "text-neutral-500 dark:text-white/50" : "text-neutral-900 dark:text-white"}`}>{f.path}</span>
+                <span className="ml-auto shrink-0 tabular-nums text-[11.5px] text-neutral-400 dark:text-white/35">{f.code.split("\n").length} lines</span>
+              </li>
+            ))}
+          </ul>
         ) : complete && view === "preview" && entry ? (
           <iframe ref={frame} srcDoc={doc} title={title} sandbox="allow-scripts allow-forms allow-modals" className="block w-full h-[540px] border-0 bg-white" />
         ) : (
