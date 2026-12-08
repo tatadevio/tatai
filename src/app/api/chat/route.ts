@@ -386,7 +386,16 @@ WEB BROWSING:
   }
 
   // Web — strip headers and stream details that reveal the underlying technology
-  const raw = result.toUIMessageStreamResponse();
+  // Tell the app why a reply failed, so it does not blame the user's connection.
+  const raw = result.toUIMessageStreamResponse({
+    onError: (error) => {
+      const text = error instanceof Error ? error.message : JSON.stringify(error ?? "");
+      console.error("[chat] model error:", text);
+      if (/insufficient_quota|credit_balance|billing|exceeded your current quota/i.test(text)) return "provider_out_of_credits";
+      if (/rate.?limit|overloaded|429/i.test(text)) return "provider_busy";
+      return "model_error";
+    },
+  });
   return new Response(raw.body ? anonymise(raw.body) : null, {
     status: raw.status,
     headers: {

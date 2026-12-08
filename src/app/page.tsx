@@ -675,6 +675,12 @@ export default function Home() {
         setChatError("Too many messages in a short time. Wait a minute, then try again.");
       } else if (detail.includes("payload_too_large") || detail.includes("invalid_messages")) {
         setChatError("This chat has grown too large to send. Start a new chat.");
+      } else if (detail.includes("provider_out_of_credits")) {
+        setChatError("tatAI cannot answer right now: the AI service is out of credit. This is on our side, not your connection.");
+      } else if (detail.includes("provider_busy")) {
+        setChatError("The AI service is busy right now. Wait a moment, then try again.");
+      } else if (detail.includes("model_error")) {
+        setChatError("tatAI could not answer this message. Try again in a moment.");
       } else {
         setChatError("The message was not sent. Check your connection and try again.");
       }
