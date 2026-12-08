@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { creationId, saveCreation } from "@/lib/library";
-import { Download, Film, ImageIcon, Loader2, RotateCcw } from "lucide-react";
+import { Download, Film, ImageIcon, Loader2, LogIn, RotateCcw } from "lucide-react";
 
 /**
  * Images and videos the assistant creates.
@@ -16,7 +16,7 @@ import { Download, Film, ImageIcon, Loader2, RotateCcw } from "lucide-react";
  */
 
 type ImageState = { status: "working" | "done" | "error"; url?: string; error?: string };
-type VideoState = { status: "idle" | "starting" | "working" | "done" | "error"; task?: string; url?: string; cover?: string; error?: string };
+type VideoState = { status: "idle" | "starting" | "working" | "done" | "error"; task?: string; url?: string; cover?: string; error?: string; needsSignIn?: boolean };
 
 const images = new Map<string, ImageState>();
 const videos = new Map<string, VideoState>();
@@ -30,6 +30,12 @@ let getToken: () => string | null | undefined = () => null;
 export function setMediaAuth(fn: () => string | null | undefined) {
   getToken = fn;
 }
+/** The page sets this so a card can open the sign-in dialog. */
+let openSignIn: (() => void) | null = null;
+export function setMediaSignIn(fn: () => void) {
+  openSignIn = fn;
+}
+const needsSignIn = (code: unknown) => code === "login_required" || code === "unauthorized";
 const authHeaders = (): Record<string, string> => {
   const token = getToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
@@ -62,7 +68,8 @@ function explain(code: string | undefined, kind: "image" | "video", limit?: numb
     case "limit_reached":
       return `You have used today's ${kind}s${limit ? ` (${limit} a day on your plan)` : ""}. Upgrade to Pro for more, or try again tomorrow.`;
     case "not_configured":
-      return "Video creation is not switched on yet.";
+    case "unavailable":
+      return "Video creation is not available right now. Nothing was counted against your daily videos.";
     default:
       return kind === "video" ? "The video could not be created. Try again in a moment." : "The image could not be created. Try again in a moment.";
   }
@@ -180,7 +187,7 @@ async function createVideo(raw: string, req: { prompt: string; size?: string; du
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.task) {
-      videos.set(raw, { status: "error", error: explain(data.error, "video", data.limit) });
+      videos.set(raw, { status: "error", error: explain(data.error, "video", data.limit), needsSignIn: needsSignIn(data.error) });
     } else if (data.status === "done" && data.url) {
       videos.set(raw, { status: "done", task: data.task, url: data.url, cover: data.cover });
     } else {
@@ -230,12 +237,22 @@ export function VideoCard({ raw }: { raw: string }) {
         <>
           {state.status === "error" && <p className="mt-3 text-[13px] text-red-600 dark:text-red-300" role="alert">{state.error}</p>}
           {/* Videos are the costly item, so they start on a click, never by themselves. */}
-          <button
-            onClick={() => void createVideo(raw, req)}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-brand-700 transition-colors"
-          >
-            <Film className="w-4 h-4" /> {state.status === "error" ? "Try again" : "Create video"}
-          </button>
+          {state.needsSignIn && !getToken() && openSignIn ? (
+            // Signed out: the useful next step is signing in; afterwards the card offers "Create video" again.
+            <button
+              onClick={() => { videos.set(raw, { status: "idle" }); notify(); openSignIn?.(); }}
+              className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-brand-700 transition-colors"
+            >
+              <LogIn className="w-4 h-4" /> Sign in
+            </button>
+          ) : (
+            <button
+              onClick={() => void createVideo(raw, req)}
+              className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-brand-700 transition-colors"
+            >
+              <Film className="w-4 h-4" /> {state.status === "error" ? "Try again" : "Create video"}
+            </button>
+          )}
         </>
       )}
     </div>

@@ -54,6 +54,13 @@ export async function rateLimit(key: string, limit: number, windowSec: number): 
   }
 }
 
+/** Give back one use of a limit, for an attempt that failed through no fault of the user. */
+export async function refundLimit(key: string): Promise<void> {
+  try {
+    await getRedis()?.decr(`rl:${key}`);
+  } catch { /* the allowance simply stays used */ }
+}
+
 const tooMany = () => Response.json({ error: "rate_limited" }, { status: 429 });
 
 /**

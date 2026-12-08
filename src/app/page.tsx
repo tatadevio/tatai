@@ -19,7 +19,7 @@ import remarkGfm from "remark-gfm";
 import { TataILogo } from "@/components/Logo";
 import { CodeBlock } from "@/components/CodeBlock";
 import { QuestionCard } from "@/components/QuestionCard";
-import { ImageCard, VideoCard, setMediaAuth } from "@/components/MediaCard";
+import { ImageCard, VideoCard, setMediaAuth, setMediaSignIn } from "@/components/MediaCard";
 import { ProjectArtifact, extractProject } from "@/components/ProjectArtifact";
 import { setLibraryAuth } from "@/lib/library";
 import { useAuth } from "@/context/AuthContext";
@@ -610,6 +610,7 @@ export default function Home() {
   // Image and video requests carry the signed-in user's token.
   useEffect(() => {
     setMediaAuth(() => authTokenRef.current);
+    setMediaSignIn(() => setShowLogin(true));
     setLibraryAuth(() => authTokenRef.current);
   }, []);
 
@@ -2049,12 +2050,12 @@ export default function Home() {
                 </div>
               </div>
             </div>
-            <p className="text-center text-neutral-400 dark:text-neutral-500/60 text-[11px] mt-2 tracking-wide">
+            <p className="text-center text-neutral-400 dark:text-neutral-500/60 text-[11px] mt-2 tracking-wide empty:hidden">
               {(() => {
-                if (!hydrated) return t.disclaimer; // localStorage counts only after hydration
+                if (!hydrated) return null; // localStorage counts only after hydration
                 if (!user) {
                   const n = 4 - parseInt(localStorage.getItem("tatai_guest_msgs") ?? "0");
-                  return n > 0 ? `${n} free message${n !== 1 ? "s" : ""} left — sign in for more` : t.disclaimer;
+                  return n > 0 ? `${n} free message${n !== 1 ? "s" : ""} left — sign in for more` : null;
                 }
                 if (!isPro) {
                   const WINDOW_MS = 5 * 60 * 60 * 1000;
@@ -2064,9 +2065,11 @@ export default function Home() {
                   const n = 10 - count;
                   return n > 0 ? `${n} free message${n !== 1 ? "s" : ""} left — upgrade for unlimited` : "Upgrade to Pro for unlimited messages";
                 }
-                return t.disclaimer;
+                return null;
               })()}
             </p>
+            {/* Always shown, whatever the message count says. */}
+            <p className="text-center text-neutral-400 dark:text-neutral-500/60 text-[11px] mt-1 tracking-wide">{t.disclaimer}</p>
           </div>
         </div>
 

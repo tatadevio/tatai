@@ -1,4 +1,4 @@
-import { getCaller, rateLimit, tooLarge } from "@/lib/guard";
+import { getCaller, rateLimit, refundLimit, tooLarge } from "@/lib/guard";
 import { VIDEO_SIZES, mediaKey, recall, remember, startVideo, videoResult, zaiConfigured } from "@/lib/zai";
 
 export const maxDuration = 30;
@@ -29,6 +29,7 @@ export async function POST(req: Request) {
   const duration: 5 | 10 = body?.duration === 10 ? 10 : 5;
 
   const key = mediaKey("video", user.uid, { prompt, size, duration });
+  let counted = false;
   try {
     const known = await recall<Task>(key);
     if (known?.id && known.status !== "failed") return Response.json({ task: key.split(":").pop(), ...known });
@@ -38,13 +39,19 @@ export async function POST(req: Request) {
     if (!(await rateLimit(`video:${user.uid}`, PER_DAY[tier], DAY))) {
       return Response.json({ error: "limit_reached", tier, limit: PER_DAY[tier] }, { status: 429 });
     }
+    counted = true;
 
     const id = await startVideo({ prompt, size, duration, userId: user.uid });
     const task: Task = { id, status: "processing" };
     await remember(key, task, 29 * DAY);
     return Response.json({ task: key.split(":").pop(), status: "processing" });
   } catch (e) {
-    console.error("video start failed:", e instanceof Error ? e.message : e);
+    const message = e instanceof Error ? e.message : String(e);
+    console.error("video start failed:", message);
+    // A video that never started does not use up the day's allowance.
+    if (counted) await refundLimit(`video:${user.uid}`);
+    // The video service has no credit: say it is unavailable, not that the request was wrong.
+    if (/balance|recharge|resource package/i.test(message)) return Response.json({ error: "unavailable" }, { status: 503 });
     return Response.json({ error: "generation_failed" }, { status: 502 });
   }
 }
