@@ -2,7 +2,7 @@
 
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
-import { useRef, useEffect, useState, useCallback, useMemo, useSyncExternalStore } from "react";
+import { memo, useRef, useEffect, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   Send, Plus, Code, FileText, Search, Zap, Crown,
@@ -165,7 +165,11 @@ function MessageActions({ text, onRegenerate, isLast, sessionId, getMessages }: 
   );
 }
 
-function MessageContent({ content, onAnswer }: { content: string; onAnswer?: (text: string) => void }) {
+// Memoised: a finished reply is not re-rendered while the rest of the page
+// updates (typing, other state), so previews and cards inside it stay put.
+const MessageContent = memo(MessageContentImpl);
+
+function MessageContentImpl({ content, onAnswer }: { content: string; onAnswer?: (text: string) => void }) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}

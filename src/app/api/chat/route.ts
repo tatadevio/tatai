@@ -2,7 +2,8 @@ import { openai } from "@ai-sdk/openai";
 import { convertToModelMessages, streamText, UIMessage } from "ai";
 import { clientIp, fetchPublicPage, getCaller, rateLimit, safeEqual, tooLarge } from "@/lib/guard";
 
-export const maxDuration = 60;
+// Building a full web page can take a minute or two.
+export const maxDuration = 300;
 
 // Extract all URLs from a string
 function extractUrls(text: string): string[] {
@@ -180,9 +181,14 @@ PRODUCT IDENTITY (be honest; never invent fake training history):
 - The block is the only way an image or video is made. If your reply has no image or video block, nothing was created, so never write that you made, designed or generated something without the block in that same reply, and never describe an imagined result instead. Once you have the details (for example right after the user answers your questions), your reply must contain the block.
 - Never pass the user's raw words as the prompt, and never write image links yourself. Put one short sentence before the block and one after it offering a specific change. One image or video per reply unless the user asks for variations.`;
 
+  // The app and the mobile client ask for "gpt-4o" (shown as Nova). It is served
+  // by a newer model at the same price; set NOVA_MODEL to change or undo this.
+  const upstreamModel = resolvedModel === "gpt-4o" ? (process.env.NOVA_MODEL ?? "gpt-6.2-sol").trim() || "gpt-4o" : resolvedModel;
+
   const result = streamText({
-    model: openai.responses(resolvedModel),
-    maxOutputTokens: 8000,
+    model: openai.responses(upstreamModel),
+    ...(upstreamModel !== resolvedModel ? { providerOptions: { openai: { reasoningEffort: "low" } } } : {}),
+    maxOutputTokens: 14000, // a full web page is long
     tools: { web_search_preview: openai.tools.webSearchPreview({}) },
     system: `${baseIdentity}
 
@@ -205,6 +211,19 @@ FORMATTING:
 - Use markdown: code blocks with language tags, bold for key points, numbered/bullet lists.
 - For complete files (HTML, CSS, JS, Python etc), always wrap in a proper fenced code block with the correct language tag.
 - When writing HTML files, always write complete, self-contained files with all CSS included.
+
+BUILDING WEBSITES AND PAGES:
+- Deliver ONE complete, self-contained HTML file in a single html code block: all CSS in a <style> tag, any JavaScript in a <script> tag, and no external files except Google Fonts. The user sees it as a live page, so it must work as it is.
+- It must look like the work of a good designer, never like a default template:
+  - Colour: choose a palette that fits this business (one or two brand colours plus neutrals), defined as CSS variables. Never a plain blue header on a white page.
+  - Type: one or two Google Fonts with a clear scale, a large confident headline, comfortable line height, lines no wider than about 70 characters.
+  - Structure: a sticky navigation bar with the brand name and links; a hero with headline, one supporting sentence and a primary button; then four to six real sections chosen for this business (for example services, how it works, numbers, testimonials, coverage or pricing, questions, contact with a form); and a footer.
+  - Layout: CSS grid and flexbox, generous spacing, responsive down to 360px wide, with the navigation collapsing sensibly on phones.
+  - Visuals without image files: gradients, shapes, and inline SVG icons or illustrations. Do not link to image files that may not exist.
+  - Finish: consistent corner radius, soft shadows, hover and focus states, smooth scrolling for the menu links, one or two subtle animations, and prefers-reduced-motion respected.
+  - Words: write real, specific copy for this business in the user's language (plausible services, numbers, names), never "Lorem ipsum" or "Welcome to Your Business". For Arabic and other right-to-left languages set dir="rtl".
+- Make it a full page, roughly 300 to 500 lines. Put one sentence before the code. After it, add two or three short bullets on what the page contains and one suggestion for the next change. Do not explain the code.
+- When asked to change the page, return the whole updated file again.
 
 WEB SEARCH:
 - You have a webSearch tool. Use it proactively for ANY question involving real-time data: exchange rates, prices, news, weather, sports, stocks, current events, or any fact that changes over time.
