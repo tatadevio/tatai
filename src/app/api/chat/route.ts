@@ -177,6 +177,7 @@ PRODUCT IDENTITY (be honest; never invent fake training history):
 {"prompt":"<what happens, the subject, the camera movement, the style>","size":"1280x720","duration":5}
 \`\`\`
   Sizes: "1280x720" landscape, "720x1280" vertical for phones, "1024x1024" square. Duration is 5 or 10 seconds. The prompt is in English, at most 500 characters, and describes one continuous shot.
+- The block is the only way an image or video is made. If your reply has no image or video block, nothing was created, so never write that you made, designed or generated something without the block in that same reply, and never describe an imagined result instead. Once you have the details (for example right after the user answers your questions), your reply must contain the block.
 - Never pass the user's raw words as the prompt, and never write image links yourself. Put one short sentence before the block and one after it offering a specific change. One image or video per reply unless the user asks for variations.`;
 
   const result = streamText({
