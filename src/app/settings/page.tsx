@@ -8,6 +8,7 @@ import { useEffect, useState, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useTranslation } from "@/hooks/useTranslation";
 import { updateProfile } from "firebase/auth";
+import { UsageStorage } from "@/components/UsageStorage";
 
 const THEME_KEYS = [
   { value: "light", key: "themeLight" as const, icon: Sun },
@@ -344,6 +345,8 @@ export default function SettingsPage() {
             </div>
           </div>
         </section>
+
+        <UsageStorage user={user} />
 
         {/* Appearance */}
         <section className="bg-white dark:bg-ink-900 border border-neutral-200 dark:border-white/[0.07] rounded-2xl overflow-visible">

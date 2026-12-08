@@ -300,7 +300,10 @@ export async function deleteUserData(uid: string) {
   const redis = getRedis();
   if (!redis) return;
   const convIds = await redis.smembers(`conv-index:${uid}`);
+  const libraryIds = (await redis.zrange(`library:${uid}`, 0, -1)) as string[];
   const pipeline = redis.pipeline();
+  for (const id of libraryIds) pipeline.del(`library:${uid}:${id}`);
+  pipeline.del(`library:${uid}`);
   for (const id of convIds) {
     pipeline.del(`conv:${uid}:${id}`);
     pipeline.del(`conv-meta:${uid}:${id}`);
