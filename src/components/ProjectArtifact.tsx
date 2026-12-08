@@ -1,0 +1,285 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { creationId, saveCreation } from "@/lib/library";
+import { Check, Code2, Copy, Download, ExternalLink, Eye, FileCode2, Loader2, Maximize2, X } from "lucide-react";
+
+/**
+ * A multi-file project written by the assistant (index.html, styles.css,
+ * script.js, more pages…), shown as one card: a live preview, the file list,
+ * and a ZIP download — instead of a string of separate code blocks.
+ *
+ * The assistant names each file on the code fence:  ```css styles.css
+ */
+
+export type ProjectFile = { path: string; lang: string; code: string; done: boolean };
+type Project = { files: ProjectFile[] };
+
+const projects = new Map<string, Project>();
+
+/** A short stable key for a project (djb2 over the first file's opening text and the file names). */
+function keyFor(files: ProjectFile[]) {
+  const seed = files.map((f) => f.path).join("|") + "|" + (files[0]?.code.slice(0, 200) ?? "");
+  let h = 5381;
+  for (let i = 0; i < seed.length; i++) h = ((h << 5) + h + seed.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+const FENCE = /```([\w+#-]+)[ \t]+([\w][\w./-]*\.[A-Za-z0-9]+)[ \t]*\n([\s\S]*?)(?:\n```|$)/g;
+
+/**
+ * Find named file blocks in a reply. With two or more files (or one named file
+ * that other files refer to), the blocks are replaced by a single marker block
+ * that the chat renders as a project card. Otherwise the text is returned as is.
+ */
+export function extractProject(markdown: string): string {
+  if (!markdown.includes("```")) return markdown;
+  const files: ProjectFile[] = [];
+  const spans: [number, number][] = [];
+  FENCE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = FENCE.exec(markdown))) {
+    const whole = m[0];
+    const done = whole.endsWith("\n```");
+    files.push({ lang: m[1].toLowerCase(), path: m[2].replace(/^\.?\//, ""), code: m[3], done });
+    spans.push([m.index, m.index + whole.length]);
+    if (!done) break;
+  }
+  if (files.length < 2) return markdown;
+
+  // Later versions of the same path replace earlier ones.
+  const byPath = new Map<string, ProjectFile>();
+  for (const f of files) byPath.set(f.path, f);
+  const unique = [...byPath.values()];
+  const key = keyFor(unique);
+  projects.set(key, { files: unique });
+  if (projects.size > 40) projects.delete(projects.keys().next().value as string);
+
+  let out = "";
+  let cursor = 0;
+  spans.forEach(([start, end], i) => {
+    out += markdown.slice(cursor, start);
+    if (i === 0) out += "```tatai-project\n" + key + "\n```";
+    cursor = end;
+  });
+  // Text between file blocks is just separators ("styles.css:"); drop lone labels.
+  return (out + markdown.slice(cursor)).replace(/\n{3,}/g, "\n\n");
+}
+
+// ── Building a runnable page from the files ────────────────────────────────
+
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** One HTML document with the project's own CSS and JS inlined, so it runs inside a sandboxed frame. */
+export function bundle(files: ProjectFile[], page: string): string {
+  const get = (p: string) => files.find((f) => f.path === p || f.path.endsWith("/" + p) || p.endsWith("/" + f.path));
+  const html = get(page)?.code ?? "";
+  let out = html;
+  for (const f of files) {
+    const name = esc(f.path.split("/").pop() ?? f.path);
+    if (f.lang === "css" || f.path.endsWith(".css")) {
+      out = out.replace(new RegExp(`<link[^>]*href=["'][^"']*${name}["'][^>]*>`, "gi"), () => `<style>\n${f.code}\n</style>`);
+    } else if (/^(js|javascript|mjs)$/.test(f.lang) || f.path.endsWith(".js")) {
+      out = out.replace(new RegExp(`<script[^>]*src=["'][^"']*${name}["'][^>]*>\\s*</script>`, "gi"), () => `<script>\n${f.code.replace(/<\/script/gi, "<\\/script")}\n</script>`);
+    }
+  }
+  // Links to the project's other pages are handed to the card, which switches page.
+  const nav = `<script>document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a");if(!a)return;var h=a.getAttribute("href")||"";if(/^[\\w.\\/-]+\\.html?(#.*)?$/.test(h)){e.preventDefault();parent.postMessage({tataiNav:h.split("#")[0].replace(/^\\.?\\//,"")},"*");}});</script>`;
+  return /<\/body>/i.test(out) ? out.replace(/<\/body>/i, () => nav + "</body>") : out + nav;
+}
+
+// ── ZIP download (stored, no compression) ───────────────────────────────────
+
+const CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(bytes: Uint8Array) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+export function zip(files: { path: string; code: string }[]): Blob {
+  const enc = new TextEncoder();
+  const parts: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.path);
+    const data = enc.encode(f.code);
+    const crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);
+    local.setUint32(14, crc, true); local.setUint32(18, data.length, true); local.setUint32(22, data.length, true);
+    local.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(local.buffer), name, data);
+    const dir = new DataView(new ArrayBuffer(46));
+    dir.setUint32(0, 0x02014b50, true); dir.setUint16(4, 20, true); dir.setUint16(6, 20, true); dir.setUint16(8, 0x0800, true);
+    dir.setUint32(16, crc, true); dir.setUint32(20, data.length, true); dir.setUint32(24, data.length, true);
+    dir.setUint16(28, name.length, true); dir.setUint32(42, offset, true);
+    central.push(new Uint8Array(dir.buffer), name);
+    offset += 30 + name.length + data.length;
+  }
+  const dirSize = central.reduce((n, p) => n + p.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, dirSize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)] as BlobPart[], { type: "application/zip" });
+}
+
+// ── The card ────────────────────────────────────────────────────────────────
+
+const views = new Map<string, { view: "preview" | "files"; file: string }>();
+const PLAIN_TEXT = { fontFamily: "var(--font-plex), var(--font-plex-arabic), ui-sans-serif, system-ui, sans-serif" } as const;
+
+/** Called by the chat once a project is complete, so it can be saved to the library. */
+let onComplete: ((p: { title: string; files: ProjectFile[] }) => void) | null = null;
+export function setProjectListener(fn: typeof onComplete) {
+  onComplete = fn;
+}
+
+export function ProjectArtifact({ id }: { id: string }) {
+  const project = projects.get(id.trim());
+  const files = useMemo(() => project?.files ?? [], [project]);
+  const pages = files.filter((f) => /\.html?$/.test(f.path));
+  const entry = pages.find((f) => /(^|\/)index\.html?$/.test(f.path))?.path ?? pages[0]?.path ?? "";
+  const complete = files.length > 0 && files.every((f) => f.done);
+  const saved = views.get(id);
+  const [view, setViewState] = useState<"preview" | "files">(saved?.view ?? "preview");
+  const [file, setFileState] = useState(saved?.file ?? files[0]?.path ?? "");
+  const [page, setPage] = useState(entry);
+  const [full, setFull] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const fullFrame = useRef<HTMLIFrameElement>(null);
+
+  const setView = (v: "preview" | "files") => { views.set(id, { view: v, file }); setViewState(v); };
+  const setFile = (f: string) => { views.set(id, { view, file: f }); setFileState(f); };
+  const title = (files.find((f) => f.path === entry)?.code.match(/<title>([^<]{1,80})<\/title>/i)?.[1] ?? "Project").trim();
+  const current = files.find((f) => f.path === file) ?? files[0];
+  const doc = useMemo(() => (complete && entry ? bundle(files, files.some((f) => f.path === page) ? page : entry) : ""), [complete, entry, files, page]);
+
+  // Links between the project's pages.
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow && e.source !== fullFrame.current?.contentWindow) return;
+      const target = typeof e.data?.tataiNav === "string" ? e.data.tataiNav : "";
+      if (target && files.some((f) => f.path === target)) setPage(target);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [files]);
+
+  useEffect(() => {
+    if (complete) {
+      onComplete?.({ title, files });
+      const plain = files.map(({ path, lang, code }) => ({ path, lang, code }));
+      void saveCreation({ id: creationId("site", plain.map((f) => f.path + f.code).join("\n")), kind: "site", title, files: plain });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [complete, id]);
+
+  if (!project) return null;
+
+  const tab = (active: boolean) =>
+    `flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+      active ? "bg-white dark:bg-white/[0.12] text-neutral-900 dark:text-white shadow-sm" : "text-neutral-500 dark:text-white/50 hover:text-neutral-800 dark:hover:text-white/80"
+    }`;
+  const action = "flex items-center gap-1 px-2 py-1 rounded-md text-xs text-neutral-500 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-white/[0.08] transition-colors";
+  const writing = files.find((f) => !f.done);
+
+  const downloadZip = () => {
+    const url = URL.createObjectURL(zip(files));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${title.replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "project"}.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  const openTab = () => {
+    const escaped = doc.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    const shell = `<!doctype html><meta charset="utf-8"><title>${title.replace(/</g, "")}</title><style>html,body,iframe{margin:0;border:0;width:100%;height:100%}</style><iframe sandbox="allow-scripts allow-forms allow-modals" srcdoc="${escaped}"></iframe>`;
+    window.open(URL.createObjectURL(new Blob([shell], { type: "text/html" })), "_blank", "noopener");
+  };
+
+  return (
+    <>
+      <div className="my-4 rounded-xl overflow-hidden border border-neutral-200 dark:border-white/[0.08] whitespace-normal text-left" style={PLAIN_TEXT}>
+        <div className="flex items-center gap-2 bg-neutral-100 dark:bg-ink-850 px-3 py-2 border-b border-neutral-200 dark:border-white/[0.08]">
+          <span className="text-[13px] font-semibold text-neutral-800 dark:text-white/90 truncate">{title}</span>
+          <span className="text-[11.5px] text-neutral-400 dark:text-white/35 shrink-0">{files.length} files</span>
+          {complete ? (
+            <div className="ml-1 inline-flex p-0.5 rounded-lg bg-neutral-200/70 dark:bg-white/[0.06]" role="tablist" aria-label="View">
+              <button role="tab" aria-selected={view === "preview"} onClick={() => setView("preview")} className={tab(view === "preview")}><Eye className="w-3.5 h-3.5" /> Preview</button>
+              <button role="tab" aria-selected={view === "files"} onClick={() => setView("files")} className={tab(view === "files")}><Code2 className="w-3.5 h-3.5" /> Files</button>
+            </div>
+          ) : (
+            <span className="ml-1 flex items-center gap-1.5 text-xs text-neutral-500 dark:text-white/50 truncate" role="status">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> Writing {writing?.path ?? "files"}
+            </span>
+          )}
+          <div className="ml-auto flex items-center gap-0.5 shrink-0">
+            {complete && entry && <button onClick={() => setFull(true)} className={action} title="Full screen"><Maximize2 className="w-3.5 h-3.5" /></button>}
+            {complete && entry && <button onClick={openTab} className={action} title="Open in a new tab"><ExternalLink className="w-3.5 h-3.5" /></button>}
+            <button onClick={downloadZip} className={action} title="Download all files as a ZIP"><Download className="w-3.5 h-3.5" /> ZIP</button>
+          </div>
+        </div>
+
+        {complete && view === "preview" && entry ? (
+          <iframe ref={frame} srcDoc={doc} title={title} sandbox="allow-scripts allow-forms allow-modals" className="block w-full h-[540px] border-0 bg-white" />
+        ) : (
+          <div className="flex h-[540px] max-h-[70vh] bg-neutral-50 dark:bg-ink-850">
+            <ul className="w-[168px] shrink-0 border-r border-neutral-200 dark:border-white/[0.08] py-2 overflow-y-auto" aria-label="Files">
+              {files.map((f) => (
+                <li key={f.path}>
+                  <button
+                    onClick={() => setFile(f.path)}
+                    aria-current={current?.path === f.path}
+                    className={`w-full flex items-center gap-2 px-3 py-1.5 text-left text-[12.5px] font-mono truncate ${
+                      current?.path === f.path ? "bg-neutral-200/70 dark:bg-white/[0.08] text-neutral-900 dark:text-white" : "text-neutral-600 dark:text-white/55 hover:bg-neutral-100 dark:hover:bg-white/[0.04]"
+                    }`}
+                  >
+                    {f.done ? <FileCode2 className="w-3.5 h-3.5 shrink-0 opacity-60" /> : <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />}
+                    <span className="truncate">{f.path}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="relative flex-1 min-w-0">
+              {current && (
+                <button
+                  onClick={() => { navigator.clipboard.writeText(current.code); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
+                  className={`${action} absolute top-2 right-3 bg-neutral-100/90 dark:bg-ink-850/90`}
+                  title={`Copy ${current.path}`}
+                >
+                  {copied ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              )}
+              <pre className="h-full overflow-auto px-4 py-3 text-[12.5px] leading-relaxed">
+                <code className="font-mono text-neutral-800 dark:text-neutral-200 whitespace-pre">{current?.code}</code>
+              </pre>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {full && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-white dark:bg-ink-900">
+          <div className="flex items-center justify-between px-4 py-2 border-b border-neutral-200 dark:border-white/[0.08]">
+            <span className="text-sm font-semibold text-neutral-800 dark:text-white truncate">{title}</span>
+            <button onClick={() => setFull(false)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-white/[0.08]">
+              <X className="w-4 h-4" /> Close
+            </button>
+          </div>
+          <iframe ref={fullFrame} srcDoc={doc} title={title} sandbox="allow-scripts allow-forms allow-modals" className="flex-1 w-full border-0 bg-white" />
+        </div>
+      )}
+    </>
+  );
+}

@@ -113,7 +113,6 @@ export async function POST(req: Request) {
         tool_calls: choice.tool_calls,
       },
       usage: completion.usage,
-      model,
     });
   } catch (e: unknown) {
     console.error("agent step error", e instanceof Error ? e.message : e);

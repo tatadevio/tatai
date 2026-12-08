@@ -19,6 +19,8 @@ import { TataILogo } from "@/components/Logo";
 import { CodeBlock } from "@/components/CodeBlock";
 import { QuestionCard } from "@/components/QuestionCard";
 import { ImageCard, VideoCard, setMediaAuth } from "@/components/MediaCard";
+import { ProjectArtifact, extractProject } from "@/components/ProjectArtifact";
+import { setLibraryAuth } from "@/lib/library";
 import { useAuth } from "@/context/AuthContext";
 import { useTranslation } from "@/hooks/useTranslation";
 
@@ -28,7 +30,7 @@ const TATAI_MODELS = [
     name: "Zara",
     fullName: "Flash",
     descKey: "modelFlashDesc",
-    apiModel: "gpt-4o-mini",
+    apiModel: "flash",
     icon: ZapIcon,
     color: "text-amber-500",
     bg: "bg-amber-50 dark:bg-amber-400/10",
@@ -40,7 +42,7 @@ const TATAI_MODELS = [
     name: "Nova",
     fullName: "Nova",
     descKey: "modelNovaDesc",
-    apiModel: "gpt-4o",
+    apiModel: "nova",
     icon: MessageSquare,
     color: "text-brand-500",
     bg: "bg-brand-50 dark:bg-brand-400/10",
@@ -52,7 +54,7 @@ const TATAI_MODELS = [
     name: "Orion",
     fullName: "Orion",
     descKey: "modelOrionDesc",
-    apiModel: "o4-mini",
+    apiModel: "orion",
     icon: Zap,
     color: "text-brand-500",
     bg: "bg-brand-50 dark:bg-brand-400/10",
@@ -63,6 +65,16 @@ const TATAI_MODELS = [
 
 type ModelId = typeof TATAI_MODELS[number]["id"];
 
+
+/** Requests sent when someone picks a starter in the Library. Short on purpose: the assistant asks for the details. */
+const STARTER_PROMPTS: Record<string, string> = {
+  website: "Build a website for me.",
+  logo: "Design a logo for me.",
+  image: "Create an image for me.",
+  slides: "Make a presentation for me.",
+  document: "Write a document for me.",
+  video: "Create a short video for me.",
+};
 
 const BOTTOM_LINK_DEFS = [
   { icon: Settings, key: "settings" as const, href: "/settings" },
@@ -170,6 +182,8 @@ function MessageActions({ text, onRegenerate, isLast, sessionId, getMessages }: 
 const MessageContent = memo(MessageContentImpl);
 
 function MessageContentImpl({ content, onAnswer }: { content: string; onAnswer?: (text: string) => void }) {
+  // Named file blocks (```css styles.css) become one project card.
+  const text = useMemo(() => extractProject(content), [content]);
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
@@ -188,6 +202,8 @@ function MessageContentImpl({ content, onAnswer }: { content: string; onAnswer?:
             // The assistant's clarifying questions arrive as a `questions` block: show them as a card to click.
             if (lang === "questions") return <QuestionCard raw={String(children).trim()} onAnswer={onAnswer} />;
             // Media the assistant creates: an `image` or `video` block with the request as JSON.
+            // Several named files in one reply are grouped into one project card.
+            if (lang === "tatai-project") return <ProjectArtifact id={String(children).trim()} />;
             if (lang === "image") return <ImageCard raw={String(children).trim()} />;
             if (lang === "video") return <VideoCard raw={String(children).trim()} />;
             return <CodeBlock lang={lang}>{String(children).trim()}</CodeBlock>;
@@ -220,7 +236,7 @@ function MessageContentImpl({ content, onAnswer }: { content: string; onAnswer?:
         },
       }}
     >
-      {content}
+      {text}
     </ReactMarkdown>
   );
 }
@@ -579,7 +595,24 @@ export default function Home() {
   // Image and video requests carry the signed-in user's token.
   useEffect(() => {
     setMediaAuth(() => authTokenRef.current);
+    setLibraryAuth(() => authTokenRef.current);
   }, []);
+
+  // Arriving from the Library's "Start something new": open a chat with that request.
+  const startHandledRef = useRef(false);
+  useEffect(() => {
+    if (!hydrated || authLoading || startHandledRef.current) return;
+    const start = new URLSearchParams(window.location.search).get("start");
+    const prompt = start ? STARTER_PROMPTS[start] : undefined;
+    if (!prompt) return;
+    startHandledRef.current = true;
+    window.history.replaceState(null, "", "/");
+    const id = Date.now().toString();
+    setSessions((p) => [{ id, title: prompt.slice(0, 40) }, ...p]);
+    setActiveSession(id);
+    void sendMessageRef.current({ text: prompt });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, authLoading]);
 
   // Stable callback for question cards (a new function each render would re-render every reply).
   const sendMessageRef = useRef(sendMessage);
@@ -782,7 +815,7 @@ export default function Home() {
     setInlineTranscript("");
   }
 
-  // ── Voice functions (Whisper + OpenAI TTS) ──
+  // ── Voice functions (speech to text and text to speech) ──
 
   // Attach camera stream to <video> element when video mode mounts
   useEffect(() => {
@@ -1053,40 +1086,6 @@ export default function Home() {
     const minutes = Math.floor((diff % (60 * 60 * 1000)) / (60 * 1000));
     if (hours > 0) return `${hours}h ${minutes}m`;
     return `${minutes} minute${minutes !== 1 ? "s" : ""}`;
-  }
-
-  function generateFromPrompt(prompt: string) {
-    if (isGeneratingImage || isLoading) return;
-    setIsGeneratingImage(true);
-    setInput("");
-
-    let sessionId = activeSession;
-    if (!sessionId || messages.length === 0) {
-      sessionId = Date.now().toString();
-      const title = `Image: ${prompt.slice(0, 35)}`;
-      setSessions(p => [{ id: sessionId!, title }, ...p]);
-      setActiveSession(sessionId);
-    }
-
-    const seed = Math.floor(Math.random() * 9_999_999);
-    const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1024&height=1024&nologo=true&seed=${seed}&model=flux`;
-
-    const userMsg: any = {
-      id: `u-${Date.now()}`,
-      role: "user",
-      content: prompt,
-      parts: [{ type: "text", text: prompt }],
-      createdAt: new Date(),
-    };
-    const assistantMsg: any = {
-      id: `a-${Date.now()}`,
-      role: "assistant",
-      content: `![${prompt}](${imageUrl})\n\n*Generating your image — it may take a few seconds to load.*`,
-      parts: [{ type: "text", text: `![${prompt}](${imageUrl})\n\n*Generating your image — it may take a few seconds to load.*` }],
-      createdAt: new Date(),
-    };
-    setMessages(prev => [...prev, userMsg, assistantMsg]);
-    setIsGeneratingImage(false);
   }
 
   function handleSend() {
@@ -1534,6 +1533,13 @@ export default function Home() {
 
           {/* These links are ALWAYS visible, logged in or not */}
           <div className="px-2">
+            <button
+              onClick={() => { router.push("/library"); closeSidebarOnMobile(); }}
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] text-neutral-700 dark:text-white/75 hover:bg-neutral-100 dark:hover:bg-white/[0.05] transition-colors text-left"
+            >
+              <Folder className="w-3.5 h-3.5 flex-shrink-0" />
+              Library
+            </button>
             {BOTTOM_LINK_DEFS.map(({ icon: Icon, key, href }) => (
               <button
                 key={key}
@@ -2011,36 +2017,6 @@ export default function Home() {
                     <Mic className="w-[17px] h-[17px]" />
                   </button>
 
-                  {/* Call button — Voice / Video call dropdown */}
-                  <div className="relative" ref={voiceMenuRef}>
-                    <button
-                      onClick={() => setShowVoiceMenu(v => !v)}
-                      title="Voice or Video call"
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-white/[0.08] hover:text-brand-500 dark:hover:text-brand-400 transition-colors"
-                    >
-                      <svg className="w-[17px] h-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.9 12.87 19.79 19.79 0 0 1 1.92 4.27 2 2 0 0 1 3.9 2.1h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
-                      </svg>
-                    </button>
-                    {showVoiceMenu && (
-                      <div className="absolute bottom-full right-0 mb-2 bg-white dark:bg-ink-850 border border-neutral-200 dark:border-white/[0.08] rounded-xl shadow-xl py-1 min-w-[160px] z-50">
-                        <button
-                          onClick={() => startVoiceMode(false)}
-                          className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-neutral-700 dark:text-white/70 hover:bg-neutral-50 dark:hover:bg-white/[0.05] transition-colors"
-                        >
-                          <Mic className="w-4 h-4 text-brand-500" />
-                          Voice Call
-                        </button>
-                        <button
-                          onClick={() => startVoiceMode(true)}
-                          className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-neutral-700 dark:text-white/70 hover:bg-neutral-50 dark:hover:bg-white/[0.05] transition-colors"
-                        >
-                          <Video className="w-4 h-4 text-brand-500" />
-                          Video Call
-                        </button>
-                      </div>
-                    )}
-                  </div>
 
                   <button
                     onClick={handleSend}

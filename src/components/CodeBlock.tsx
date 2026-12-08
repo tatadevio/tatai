@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { creationId, saveCreation } from "@/lib/library";
 import { Copy, Check, Code2, Download, Eye, X, ExternalLink, Loader2, Maximize2 } from "lucide-react";
 
 function downloadFile(content: string, lang: string) {
@@ -46,6 +47,11 @@ function PageArtifact({ code }: { code: string }) {
   const setView = (v: "preview" | "code") => { pageViews.set(key, v); setViewState(v); };
   const title = code.match(/<title>([^<]{1,80})<\/title>/i)?.[1]?.trim() || "Web page";
   const lines = code.split("\n").length;
+  // Keep finished pages in the library.
+  useEffect(() => {
+    if (complete) void saveCreation({ id: creationId("page", code), kind: "page", title, html: code });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [complete]);
   const tab = (active: boolean) =>
     `flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
       active ? "bg-white dark:bg-white/[0.12] text-neutral-900 dark:text-white shadow-sm" : "text-neutral-500 dark:text-white/50 hover:text-neutral-800 dark:hover:text-white/80"

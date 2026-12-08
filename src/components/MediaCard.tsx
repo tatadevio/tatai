@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { creationId, saveCreation } from "@/lib/library";
 import { Download, Film, ImageIcon, Loader2, RotateCcw } from "lucide-react";
 
 /**
@@ -80,6 +81,10 @@ async function createImage(raw: string, req: { prompt: string; size?: string }) 
     });
     const data = await res.json().catch(() => ({}));
     images.set(raw, res.ok && data.url ? { status: "done", url: data.url } : { status: "error", error: explain(data.error, "image", data.limit) });
+    // Stored images (not one-off data: links) go to the library.
+    if (res.ok && typeof data.url === "string" && !data.url.startsWith("data:")) {
+      void saveCreation({ id: creationId("image", data.url), kind: "image", title: req.prompt.slice(0, 80), url: data.url, prompt: req.prompt });
+    }
   } catch {
     images.set(raw, { status: "error", error: explain(undefined, "image") });
   }
