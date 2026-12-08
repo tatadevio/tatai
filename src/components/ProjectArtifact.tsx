@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { creationId, saveCreation } from "@/lib/library";
-import { Check, ChevronLeft, ChevronRight, Code2, Copy, Download, ExternalLink, Eye, FileCode2, LayoutGrid, Loader2, Maximize2, Minus, Plus, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Code2, Copy, Download, ExternalLink, Eye, FileCode2, LayoutGrid, Loader2, Maximize2, Minus, PanelRight, Plus, X } from "lucide-react";
 
 /**
  * A multi-file project written by the assistant (index.html, styles.css,
@@ -18,6 +18,28 @@ type Project = { files: ProjectFile[]; interrupted: boolean };
 
 const projects = new Map<string, Project>();
 
+// ── The side panel ──────────────────────────────────────────────────────────
+// On a wide screen a project opens beside the chat, and the chat keeps a small
+// card for it. The chat page shows the panel for whichever project is open here.
+const WIDE = "(min-width: 1180px)";
+let panelId: string | null = null;
+const panelListeners = new Set<() => void>();
+const subscribePanel = (fn: () => void) => { panelListeners.add(fn); return () => { panelListeners.delete(fn); }; };
+export function openPanel(id: string | null) {
+  if (panelId === id) return;
+  panelId = id;
+  panelListeners.forEach((fn) => fn());
+}
+/** The project open in the side panel, if any. */
+export const usePanel = () => useSyncExternalStore(subscribePanel, () => panelId, () => null);
+const subscribeWide = (fn: () => void) => {
+  const query = window.matchMedia(WIDE);
+  query.addEventListener("change", fn);
+  return () => query.removeEventListener("change", fn);
+};
+/** True when the window has room for the side panel. */
+export const useWide = () => useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => false);
+
 /** A short stable key for a project (djb2 over the first file's opening text and the file names). */
 function keyFor(files: ProjectFile[]) {
   const seed = files.map((f) => f.path).join("|") + "|" + (files[0]?.code.slice(0, 200) ?? "");
@@ -27,7 +49,11 @@ function keyFor(files: ProjectFile[]) {
 }
 
 const FENCE = /```([\w+#-]*)[ \t]*([^\n`]*)\n([\s\S]*?)(?:\n```|$)/g;
-const FILE_NAME = /^[\w][\w./-]*\.[A-Za-z0-9]+$/;
+// A path such as styles.css, src/App.jsx, app/[slug]/page.tsx, .gitignore or Dockerfile.
+const FILE_NAME = /^(?:[\w.@()[\]-]+\/)*(?:[\w.@()[\]-]*\.[A-Za-z0-9]+|Dockerfile|Makefile|Procfile)$/;
+/** Files that mean the project has to be installed and built before it runs: the sandboxed preview cannot show it. */
+const BUILT = /(^|\/)package\.json$|\.(jsx|tsx|ts|vue|svelte|astro|py|dart|go|rs|java|kt|swift|php|rb)$/i;
+export const needsBuild = (files: { path: string }[]) => files.some((f) => BUILT.test(f.path));
 const WEB_LANG: Record<string, "html" | "css" | "js"> = { html: "html", htm: "html", css: "css", js: "js", javascript: "js", mjs: "js" };
 
 /**
@@ -43,7 +69,7 @@ const WEB_LANG: Record<string, "html" | "css" | "js"> = { html: "html", htm: "ht
  * left, the chat was reopened later) is shown as it stands and marked
  * interrupted, instead of "Writing…" for ever.
  */
-export function extractProject(markdown: string, live = true): string {
+export function extractProject(markdown: string, live = true, messageId?: string): string {
   if (!markdown.includes("```")) return markdown;
   type Block = { lang: string; name: string; code: string; done: boolean; span: [number, number] };
   const blocks: Block[] = [];
@@ -82,7 +108,7 @@ export function extractProject(markdown: string, live = true): string {
 
   const named = blocks.filter((b) => b.name);
   // One web file still being written is the start of a project: show the card at once, not raw code.
-  const starting = named.length === 1 && !named[0].done && (!!WEB_LANG[named[0].lang] || named[0].name.startsWith("screens/"));
+  const starting = named.length === 1 && !named[0].done && (!!WEB_LANG[named[0].lang] || named[0].name.startsWith("screens/") || BUILT.test(named[0].name));
   if (named.length < 2 && !starting) return markdown;
   const interrupted = !live && named.some((b) => !b.done);
   const files: ProjectFile[] = named.map((b) => ({ lang: b.lang, path: b.name, code: b.code, done: b.done || !live }));
@@ -92,7 +118,12 @@ export function extractProject(markdown: string, live = true): string {
   const byPath = new Map<string, ProjectFile>();
   for (const f of files) byPath.set(f.path, f);
   const unique = [...byPath.values()];
-  const key = keyFor(unique);
+  // One project per reply: its key stays the same from the first line to the last, so the card and the panel keep their place.
+  const key = messageId ? "m" + messageId.replace(/[^\w-]/g, "") : keyFor(unique);
+  // A project that has just started being written opens in the side panel by itself, once.
+  if (live && !projects.has(key) && typeof window !== "undefined" && window.matchMedia(WIDE).matches) {
+    queueMicrotask(() => openPanel(key));
+  }
   projects.set(key, { files: unique, interrupted });
   if (projects.size > 40) projects.delete(projects.keys().next().value as string);
 
@@ -383,7 +414,14 @@ export function setProjectListener(fn: typeof onComplete) {
   onComplete = fn;
 }
 
-export function ProjectArtifact({ id }: { id: string }) {
+/**
+ * mode "auto" (in the chat): a small card that opens the side panel on a wide screen, the whole project otherwise.
+ * mode "panel": the whole project, filling the side panel.
+ */
+export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "auto" | "panel" }) {
+  const wide = useWide();
+  const openId = usePanel();
+  const inPanel = mode === "panel";
   const project = projects.get(id.trim());
   const files = useMemo(() => project?.files ?? [], [project]);
   const pages = files.filter((f) => /\.html?$/.test(f.path));
@@ -391,6 +429,8 @@ export function ProjectArtifact({ id }: { id: string }) {
   const complete = files.length > 0 && files.every((f) => f.done);
   const interrupted = project?.interrupted ?? false;
   const design = isDesign(files);
+  // A React, Next.js or other built project is shown as files; only plain web pages run in the preview.
+  const built = needsBuild(files);
   const saved = views.get(id);
   const [view, setViewState] = useState<"preview" | "files">(saved?.view ?? "preview");
   const [file, setFileState] = useState(saved?.file ?? files[0]?.path ?? "");
@@ -402,9 +442,10 @@ export function ProjectArtifact({ id }: { id: string }) {
 
   const setView = (v: "preview" | "files") => { views.set(id, { view: v, file }); setViewState(v); };
   const setFile = (f: string) => { views.set(id, { view, file: f }); setFileState(f); };
-  const title = ((design && notesOf(files).title) || (files.find((f) => f.path === entry)?.code.match(/<title>([^<]{1,80})<\/title>/i)?.[1] ?? "Project")).trim();
+  const packageName = files.find((f) => /(^|\/)package\.json$/.test(f.path))?.code.match(/"name"\s*:\s*"([^"]{1,80})"/)?.[1];
+  const title = ((design && notesOf(files).title) || (files.find((f) => f.path === entry)?.code.match(/<title>([^<]{1,80})<\/title>/i)?.[1] ?? packageName ?? "Project")).trim();
   const current = files.find((f) => f.path === file) ?? files[0];
-  const doc = useMemo(() => (complete && entry ? bundle(files, files.some((f) => f.path === page) ? page : entry) : ""), [complete, entry, files, page]);
+  const doc = useMemo(() => (complete && entry && !built ? bundle(files, files.some((f) => f.path === page) ? page : entry) : ""), [complete, entry, built, files, page]);
 
   // Links between the project's pages.
   useEffect(() => {
@@ -419,7 +460,8 @@ export function ProjectArtifact({ id }: { id: string }) {
 
   useEffect(() => {
     // A project that was cut short is shown, but not kept in the library.
-    if (complete && !interrupted) {
+    // Nor is one that cannot be previewed: the library opens creations as live pages.
+    if (complete && !interrupted && !built) {
       onComplete?.({ title, files });
       const plain = files.map(({ path, lang, code }) => ({ path, lang, code }));
       void saveCreation({ id: creationId("site", plain.map((f) => f.path + f.code).join("\n")), kind: "site", title, files: plain });
@@ -450,15 +492,36 @@ export function ProjectArtifact({ id }: { id: string }) {
     window.open(URL.createObjectURL(new Blob([shell], { type: "text/html" })), "_blank", "noopener");
   };
 
+  // In the chat on a wide screen: a small card; the project itself is in the side panel.
+  if (!inPanel && wide) {
+    const open = openId === id;
+    const line = interrupted ? "Stopped early" : !complete ? `${design ? "Designing" : "Writing"} ${writing?.path.split("/").pop() ?? "files"}…`
+      : `${design ? `${screensOf(files).length} screens` : `${files.length} files`} · ${open ? "Open beside the chat" : "Click to open"}`;
+    return (
+      <div className="my-4 flex items-center gap-1 max-w-[520px] rounded-xl border border-neutral-200 dark:border-white/[0.08] bg-neutral-50 dark:bg-ink-850 whitespace-normal text-left" style={PLAIN_TEXT}>
+        <button onClick={() => openPanel(open ? null : id)} aria-pressed={open} className="flex-1 min-w-0 flex items-center gap-3 px-3.5 py-3 text-left rounded-xl hover:bg-neutral-100 dark:hover:bg-white/[0.04] transition-colors">
+          <span className="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center bg-brand-50 dark:bg-brand-500/15 text-brand-600 dark:text-brand-300">
+            {!complete ? <Loader2 className="w-4 h-4 animate-spin" /> : design ? <LayoutGrid className="w-4 h-4" /> : <PanelRight className="w-4 h-4" />}
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[13.5px] font-semibold text-neutral-900 dark:text-white truncate">{title}</span>
+            <span className={`block text-[12px] truncate ${interrupted ? "text-amber-600 dark:text-amber-400" : "text-neutral-500 dark:text-white/50"}`} role="status">{line}</span>
+          </span>
+        </button>
+        <button onClick={downloadZip} className={`${action} mr-2 shrink-0`} title="Download all files as a ZIP"><Download className="w-3.5 h-3.5" /> ZIP</button>
+      </div>
+    );
+  }
+
   return (
     <>
-      <div className="my-4 rounded-xl overflow-hidden border border-neutral-200 dark:border-white/[0.08] whitespace-normal text-left" style={PLAIN_TEXT}>
+      <div className={inPanel ? "h-full flex flex-col whitespace-normal text-left bg-white dark:bg-ink-800" : "my-4 rounded-xl overflow-hidden border border-neutral-200 dark:border-white/[0.08] whitespace-normal text-left"} style={PLAIN_TEXT}>
         <div className="flex items-center gap-2 bg-neutral-100 dark:bg-ink-850 px-3 py-2 border-b border-neutral-200 dark:border-white/[0.08]">
           <span className="text-[13px] font-semibold text-neutral-800 dark:text-white/90 truncate">{title}</span>
           <span className="text-[11.5px] text-neutral-400 dark:text-white/35 shrink-0">{design ? `${screensOf(files).length} screens` : `${files.length} files`}</span>
           {files.length > 0 ? (
             <div className="ml-1 inline-flex p-0.5 rounded-lg bg-neutral-200/70 dark:bg-white/[0.06]" role="tablist" aria-label="View">
-              <button role="tab" aria-selected={view === "preview"} onClick={() => setView("preview")} className={tab(view === "preview")}>{design ? <LayoutGrid className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} {design ? "Canvas" : complete ? "Preview" : "Progress"}</button>
+              {!(built && complete) && <button role="tab" aria-selected={view === "preview"} onClick={() => setView("preview")} className={tab(view === "preview")}>{design ? <LayoutGrid className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} {design ? "Canvas" : complete ? "Preview" : "Progress"}</button>}
               <button role="tab" aria-selected={view === "files"} onClick={() => setView("files")} className={tab(view === "files")}><Code2 className="w-3.5 h-3.5" /> Files</button>
             </div>
           ) : null}
@@ -473,17 +536,18 @@ export function ProjectArtifact({ id }: { id: string }) {
             </span>
           )}
           <div className="ml-auto flex items-center gap-0.5 shrink-0">
-            {(complete || design) && entry && <button onClick={() => setFull(true)} className={action} title="Full screen"><Maximize2 className="w-3.5 h-3.5" /></button>}
-            {complete && entry && !design && <button onClick={openTab} className={action} title="Open in a new tab"><ExternalLink className="w-3.5 h-3.5" /></button>}
+            {(complete || design) && entry && !built && <button onClick={() => setFull(true)} className={action} title="Full screen"><Maximize2 className="w-3.5 h-3.5" /></button>}
+            {complete && entry && !design && !built && <button onClick={openTab} className={action} title="Open in a new tab"><ExternalLink className="w-3.5 h-3.5" /></button>}
             <button onClick={downloadZip} className={action} title="Download all files as a ZIP"><Download className="w-3.5 h-3.5" /> ZIP</button>
+            {inPanel && <button onClick={() => openPanel(null)} className={action} title="Close" aria-label="Close the panel"><X className="w-3.5 h-3.5" /></button>}
           </div>
         </div>
 
         {design && view === "preview" ? (
-          <DesignBoard id={id} files={files} />
+          <DesignBoard id={id} files={files} tall={inPanel} />
         ) : !complete && view === "preview" ? (
           // While the files are being written: what is done and what is in progress, not a wall of code.
-          <ul className="px-4 py-3 space-y-1.5 bg-neutral-50 dark:bg-ink-850" role="status" aria-label="Progress">
+          <ul className={`px-4 py-3 space-y-1.5 bg-neutral-50 dark:bg-ink-850 ${inPanel ? "flex-1 overflow-y-auto" : ""}`} role="status" aria-label="Progress">
             {files.map((f) => (
               <li key={f.path} className="flex items-center gap-2.5 text-[13px]">
                 {f.done ? <Check className="w-3.5 h-3.5 shrink-0 text-emerald-500" /> : <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin text-brand-500" />}
@@ -492,10 +556,10 @@ export function ProjectArtifact({ id }: { id: string }) {
               </li>
             ))}
           </ul>
-        ) : complete && view === "preview" && entry ? (
-          <iframe ref={frame} srcDoc={doc} title={title} sandbox="allow-scripts allow-forms allow-modals" className="block w-full h-[540px] border-0 bg-white" />
+        ) : complete && view === "preview" && entry && !built ? (
+          <iframe ref={frame} srcDoc={doc} title={title} sandbox="allow-scripts allow-forms allow-modals" className={`block w-full border-0 bg-white ${inPanel ? "flex-1 min-h-0" : "h-[540px]"}`} />
         ) : (
-          <div className="flex h-[540px] max-h-[70vh] bg-neutral-50 dark:bg-ink-850">
+          <div className={`flex bg-neutral-50 dark:bg-ink-850 ${inPanel ? "flex-1 min-h-0" : "h-[540px] max-h-[70vh]"}`}>
             <ul className="w-[168px] shrink-0 border-r border-neutral-200 dark:border-white/[0.08] py-2 overflow-y-auto" aria-label="Files">
               {files.map((f) => (
                 <li key={f.path}>
@@ -512,7 +576,13 @@ export function ProjectArtifact({ id }: { id: string }) {
                 </li>
               ))}
             </ul>
-            <div className="relative flex-1 min-w-0">
+            <div className="relative flex-1 min-w-0 flex flex-col">
+              {built && complete && (
+                <p className="px-4 py-2 text-[12.5px] text-neutral-600 dark:text-white/60 border-b border-neutral-200 dark:border-white/[0.08]">
+                  This project has to be installed before it runs, so there is no live preview. Download the ZIP and run the commands below the card.
+                </p>
+              )}
+              <div className="relative flex-1 min-h-0">
               {current && (
                 <button
                   onClick={() => { navigator.clipboard.writeText(current.code); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
@@ -525,6 +595,7 @@ export function ProjectArtifact({ id }: { id: string }) {
               <pre className="h-full overflow-auto px-4 py-3 text-[12.5px] leading-relaxed">
                 <code className="font-mono text-neutral-800 dark:text-neutral-200 whitespace-pre">{current?.code}</code>
               </pre>
+              </div>
             </div>
           </div>
         )}

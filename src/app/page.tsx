@@ -20,7 +20,7 @@ import { TataILogo } from "@/components/Logo";
 import { CodeBlock } from "@/components/CodeBlock";
 import { QuestionCard } from "@/components/QuestionCard";
 import { ImageCard, VideoCard, setMediaAuth, setMediaSignIn } from "@/components/MediaCard";
-import { ProjectArtifact, extractProject } from "@/components/ProjectArtifact";
+import { ProjectArtifact, extractProject, openPanel, usePanel } from "@/components/ProjectArtifact";
 import { setLibraryAuth } from "@/lib/library";
 import { useAuth } from "@/context/AuthContext";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -265,9 +265,9 @@ function MessageActions({ text, onRegenerate, isLast, sessionId, getMessages }: 
 // updates (typing, other state), so previews and cards inside it stay put.
 const MessageContent = memo(MessageContentImpl);
 
-function MessageContentImpl({ content, onAnswer, live: writing }: { content: string; onAnswer?: (text: string) => void; live: boolean }) {
+function MessageContentImpl({ content, onAnswer, live: writing, id }: { content: string; onAnswer?: (text: string) => void; live: boolean; id: string }) {
   // Named file blocks (```css styles.css) become one project card.
-  const text = useMemo(() => extractProject(content, writing), [content, writing]);
+  const text = useMemo(() => extractProject(content, writing, id), [content, writing, id]);
   // Built once per reply, so cards (previews, design canvases) keep their state while the reply streams in.
   const components = useMemo<Components>(() => ({
         p: ({ children }) => <p className="mb-3 last:mb-0 leading-[1.72]">{children}</p>,
@@ -813,6 +813,15 @@ export default function Home() {
   useEffect(() => {
     scrollToBottom();
   }, [activeSession, scrollToBottom]);
+
+  // The project open beside the chat (wide screens). Another chat starts with the panel closed.
+  const panelProject = usePanel();
+  const panelSessionRef = useRef(activeSession);
+  useEffect(() => {
+    if (panelSessionRef.current === activeSession) return; // coming back to the same chat keeps the panel
+    panelSessionRef.current = activeSession;
+    openPanel(null);
+  }, [activeSession]);
 
   const autoResize = useCallback(() => {
     const ta = textareaRef.current;
@@ -1965,6 +1974,7 @@ export default function Home() {
                     ) : (
                       <div className="text-neutral-800 dark:text-neutral-100 text-[15px] leading-[1.7] group">
                         <MessageContent
+                          id={m.id}
                           live={isLoading && m.id === messages[messages.length - 1]?.id}
                           content={m.parts.filter(p => p.type === "text").map(p => p.type === "text" ? p.text : "").join("")}
                           // Only the latest reply can be answered, and only once it has finished.
@@ -2419,6 +2429,13 @@ export default function Home() {
           </div>
         )}
       </main>
+
+      {/* ── Side panel: the website, design or project being worked on ── */}
+      {panelProject && hasMessages && (
+        <aside className="hidden min-[1180px]:flex flex-col w-[48%] max-w-[860px] min-w-[440px] flex-shrink-0 h-full border-l border-neutral-200 dark:border-white/[0.08]">
+          <ProjectArtifact id={panelProject} mode="panel" />
+        </aside>
+      )}
 
       {/* ── Guest limit modal: must log in ── */}
       {showLimitModal === "login" && (
