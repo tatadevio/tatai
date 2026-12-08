@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Sans, IBM_Plex_Sans_Arabic, IBM_Plex_Mono } from "next/font/google";
+import { Inter, IBM_Plex_Sans_Arabic, IBM_Plex_Mono } from "next/font/google";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AuthProvider } from "@/context/AuthContext";
 import { AuthModal } from "@/components/AuthModal";
@@ -8,12 +8,12 @@ import { VisitorBeacon } from "@/components/VisitorBeacon";
 import { AndroidAppBanner } from "@/components/AndroidAppBanner";
 import "./globals.css";
 
-// One family for both scripts the product speaks: Latin and Arabic share the same design.
-const plex = IBM_Plex_Sans({
+// Inter for Latin and Cyrillic (the interface speaks Russian and Kyrgyz too), Plex Arabic for Arabic.
+// The variable keeps its old name because every page already reads it.
+const plex = Inter({
   variable: "--font-plex",
-  subsets: ["latin"],
+  subsets: ["latin", "latin-ext", "cyrillic"],
   display: "swap",
-  weight: ["400", "500", "600", "700"],
 });
 const plexArabic = IBM_Plex_Sans_Arabic({
   variable: "--font-plex-arabic",

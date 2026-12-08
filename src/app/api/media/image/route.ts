@@ -1,10 +1,12 @@
 import { clientIp, getCaller, rateLimit, tooLarge } from "@/lib/guard";
 import { IMAGE_SIZES, generateImage, generateImageOpenAI, loadImage, mediaKey, recall, remember, storeImage, zaiConfigured } from "@/lib/zai";
 
+import { PLANS } from "@/lib/plans";
+
 export const maxDuration = 60;
 
 // Images cost money, so each kind of visitor gets a daily allowance.
-const PER_DAY = { guest: 2, free: 8, pro: 100 };
+const PER_DAY = { guest: PLANS.guest.imagesPerDay, free: PLANS.free.imagesPerDay, pro: PLANS.pro.imagesPerDay };
 const DAY = 24 * 60 * 60;
 
 /** Create one image from a description. Asking again for the same image returns the first result. */
@@ -50,7 +52,7 @@ export async function POST(req: Request) {
     }
     // 2) OpenAI. It returns the file, so we keep it and serve it from this route.
     if (!url) {
-      const file = await generateImageOpenAI(prompt, size, tier === "pro" ? "medium" : "low");
+      const file = await generateImageOpenAI(prompt, size, PLANS[tier].imageQuality);
       const id = await storeImage(file, 29 * DAY);
       url = id ? `/api/media/image?id=${id}` : `data:${file.mime};base64,${file.data.toString("base64")}`;
       // A data: link is only for this reply; do not remember it.

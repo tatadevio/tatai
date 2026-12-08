@@ -226,7 +226,7 @@ const en: Translations = {
   suggGenerateIdeasDesc: "Creative thinking",
   aboutSubtitle: "Your personal AI assistant by tatadev LLC — productive, creative, and practical.",
   aboutPoweredByAI: "Powered by AI",
-  aboutPoweredByAIDesc: "Modern language models behind Flash, Nova, and Orion product tiers.",
+  aboutPoweredByAIDesc: "Modern language models behind tatAI Brain and tatAI Max.",
   aboutFast: "Fast & Reliable",
   aboutFastDesc: "Streaming responses so you see answers as they're generated.",
   aboutPrivate: "Private & Secure",

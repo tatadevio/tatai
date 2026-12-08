@@ -10,10 +10,10 @@ import {
   MessageSquare, Settings, Info, Shield, FileTerminal, Mail,
   PanelLeft, Copy, Check, User, ChevronUp, LogIn, LogOut,
   Paperclip, Image as ImageIcon, X as XIcon, File, ChevronDown,
-  Zap as ZapIcon, Mic, MicOff, Volume2, Video, VideoOff, PhoneOff,
+  Sparkles, BrainCircuit, Mic, MicOff, Volume2, Video, VideoOff, PhoneOff,
   ThumbsUp, ThumbsDown, RefreshCw, Share2,
   MoreHorizontal, Pin, Pencil, Trash2, Link,
-  FolderPlus, Folder, ChevronRight, Download, ArrowUp, ArrowDown, Square } from "lucide-react";
+  FolderPlus, Folder, ChevronRight, SquarePen, Images, ChevronsUpDown, Download, ArrowUp, ArrowDown, Square } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { TataILogo } from "@/components/Logo";
@@ -24,47 +24,14 @@ import { ProjectArtifact, extractProject, openPanel, usePanel } from "@/componen
 import { setLibraryAuth } from "@/lib/library";
 import { useAuth } from "@/context/AuthContext";
 import { useTranslation } from "@/hooks/useTranslation";
+import { DEFAULT_MODEL, MODELS, PLANS, type ModelId } from "@/lib/plans";
 
+/** The two models, as the picker shows them. What each plan may use lives in @/lib/plans. */
 const TATAI_MODELS = [
-  {
-    id: "tatai-flash",
-    name: "Zara",
-    fullName: "Flash",
-    descKey: "modelFlashDesc",
-    apiModel: "flash",
-    icon: ZapIcon,
-    color: "text-amber-500",
-    bg: "bg-amber-50 dark:bg-amber-400/10",
-    badge: "Fast",
-    proOnly: false,
-  },
-  {
-    id: "tatai-smart",
-    name: "Nova",
-    fullName: "Nova",
-    descKey: "modelNovaDesc",
-    apiModel: "nova",
-    icon: MessageSquare,
-    color: "text-brand-500",
-    bg: "bg-brand-50 dark:bg-brand-400/10",
-    badge: "Default",
-    proOnly: false,
-  },
-  {
-    id: "tatai-think",
-    name: "Orion",
-    fullName: "Orion",
-    descKey: "modelOrionDesc",
-    apiModel: "orion",
-    icon: Zap,
-    color: "text-brand-500",
-    bg: "bg-brand-50 dark:bg-brand-400/10",
-    badge: "Pro",
-    proOnly: true,
-  },
+  { ...MODELS.brain, icon: Sparkles },
+  { ...MODELS.max, icon: BrainCircuit },
 ] as const;
-
-type ModelId = typeof TATAI_MODELS[number]["id"];
+const MODEL_KEY = "tatai_model";
 
 
 /** Requests sent when someone picks a starter in the Library. Short on purpose: the assistant asks for the details. */
@@ -75,7 +42,6 @@ const STARTER_PROMPTS: Record<string, string> = {
   image: "Create an image for me.",
   slides: "Make a presentation for me.",
   document: "Write a document for me.",
-  video: "Create a short video for me.",
 };
 
 const BOTTOM_LINK_DEFS = [
@@ -95,7 +61,7 @@ interface Project { id: string; name: string; icon: string; }
 // being written keeps being written (and is saved) while you are away. Before,
 // leaving the page threw the reply away and left a card "writing" for ever.
 const authTokenRef = { current: "" };
-const requestBodyRef = { current: { model: "nova" as string, language: "auto" } };
+const requestBodyRef = { current: { model: DEFAULT_MODEL as string, language: "auto" } };
 const live = {
   chat: null as Chat<UIMessage> | null,
   /** The conversation the chat's messages belong to. */
@@ -400,6 +366,7 @@ export default function Home() {
     return (suggestionIdx ?? [0, 1, 2, 3]).map((i) => pool[i]);
   }, [t, suggestionIdx]);
   const [isPro, setIsPro] = useState(false);
+  const [, setUsageTick] = useState(0);
 
   // Check Pro status from Supabase when user logs in
   useEffect(() => {
@@ -407,7 +374,17 @@ export default function Home() {
     user.getIdToken().then(token => {
       fetch("/api/user", { headers: { Authorization: `Bearer ${token}` } })
         .then(r => r.json())
-        .then(data => { if (data?.plan === "pro") setIsPro(true); })
+        .then(data => {
+          const pro = data?.plan === "pro";
+          setIsPro(pro);
+          // Start the local count from what the server has, so the number shown is the real one on every device.
+          if (!pro && typeof data?.messages_today === "number") {
+            const windowMs = PLANS.free.messages!.windowSec * 1000;
+            const start = typeof data.resets_at === "number" ? data.resets_at - windowMs : Date.now();
+            try { localStorage.setItem(`tatai_free_msgs_${user.uid}`, JSON.stringify({ start, count: data.resets_at ? data.messages_today : 0 })); } catch {}
+            setUsageTick((n) => n + 1);
+          }
+        })
         .catch(() => {});
     });
   }, [user]);
@@ -429,7 +406,16 @@ export default function Home() {
   const pendingFileNames = useRef<string[]>([]);
   // Map messageId → filenames array for display
   const [msgFileNames, setMsgFileNames] = useState<Record<string, string[]>>({});
-  const [selectedModel, setSelectedModel] = useState<ModelId>("tatai-smart");
+  const [selectedModel, setSelectedModelState] = useState<ModelId>(DEFAULT_MODEL);
+  // The model picked last time is kept for the next visit.
+  useEffect(() => {
+    const saved = localStorage.getItem(MODEL_KEY);
+    if (saved === "brain" || saved === "max") setSelectedModelState(saved);
+  }, []);
+  const setSelectedModel = (id: ModelId) => {
+    setSelectedModelState(id);
+    try { localStorage.setItem(MODEL_KEY, id); } catch {}
+  };
   const [modelDropOpen, setModelDropOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
@@ -641,11 +627,9 @@ export default function Home() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.uid]);
 
-  // If selected model is Pro-only but user isn't Pro, fall back to Nova
-  const effectiveModel = (TATAI_MODELS.find(m => m.id === selectedModel)?.proOnly && !isPro)
-    ? "tatai-smart"
-    : selectedModel;
-  const activeModelDef = TATAI_MODELS.find(m => m.id === effectiveModel) ?? TATAI_MODELS[1];
+  // Max is part of Pro. Without Pro the chat uses Brain (the server enforces the same rule).
+  const effectiveModel: ModelId = MODELS[selectedModel].pro && !isPro ? DEFAULT_MODEL : selectedModel;
+  const activeModelDef = TATAI_MODELS.find(m => m.id === effectiveModel) ?? TATAI_MODELS[0];
 
   // Always return a human-friendly name (never raw email)
   function getDisplayName(u: typeof user) {
@@ -673,8 +657,8 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    requestBodyRef.current = { model: activeModelDef.apiModel, language: chatLanguage };
-  }, [activeModelDef.apiModel, chatLanguage]);
+    requestBodyRef.current = { model: activeModelDef.id, language: chatLanguage };
+  }, [activeModelDef.id, chatLanguage]);
 
   // The server can refuse a message (limit reached, sign-in expired, outage).
   // Without this the message just sat there with no reply and no explanation.
@@ -1196,15 +1180,15 @@ export default function Home() {
     if (authLoading) return true; // sign-in not restored yet: the server decides
     if (!user) {
       const count = parseInt(localStorage.getItem("tatai_guest_msgs") ?? "0");
-      if (count >= 4) {
+      if (count >= PLANS.guest.messages!.limit) {
         // The chat stays open through sign-in and moves into the account (see the session loader).
         setShowLimitModal("login");
         return false;
       }
       localStorage.setItem("tatai_guest_msgs", String(count + 1));
     } else if (!isPro) {
-      const WINDOW_MS = 5 * 60 * 60 * 1000;
-      const FREE_LIMIT = 10;
+      const WINDOW_MS = PLANS.free.messages!.windowSec * 1000;
+      const FREE_LIMIT = PLANS.free.messages!.limit;
       const key = `tatai_free_msgs_${user.uid}`;
       const stored = localStorage.getItem(key);
       let win: { start: number; count: number } = stored ? JSON.parse(stored) : { start: Date.now(), count: 0 };
@@ -1510,10 +1494,28 @@ export default function Home() {
             <TataILogo className="w-7 h-7" />
             <span className="font-semibold text-[15px] text-neutral-900 dark:text-white">tatAI</span>
           </div>
-          <button onClick={newChat} title="New chat" className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-white/[0.08] transition-colors text-neutral-500 dark:text-white/50">
-            <Plus className="w-4 h-4" />
+          <button onClick={() => setSidebarOpen(false)} title="Close sidebar" aria-label="Close sidebar" className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-neutral-200/70 dark:hover:bg-white/[0.08] transition-colors text-neutral-500 dark:text-white/50">
+            <PanelLeft className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Primary actions */}
+        <nav className="px-2 pb-2" aria-label="Main">
+          <button
+            onClick={() => { newChat(); closeSidebarOnMobile(); }}
+            className="w-full flex items-center gap-2.5 px-3 h-9 rounded-[10px] text-[14px] text-neutral-800 dark:text-white/85 hover:bg-neutral-200/60 dark:hover:bg-white/[0.06] transition-colors text-left"
+          >
+            <SquarePen className="w-4 h-4 flex-shrink-0" />
+            New chat
+          </button>
+          <button
+            onClick={() => { router.push("/library"); closeSidebarOnMobile(); }}
+            className="w-full flex items-center gap-2.5 px-3 h-9 rounded-[10px] text-[14px] text-neutral-800 dark:text-white/85 hover:bg-neutral-200/60 dark:hover:bg-white/[0.06] transition-colors text-left"
+          >
+            <Images className="w-4 h-4 flex-shrink-0" />
+            Library
+          </button>
+        </nav>
 
         {/* Chat history + Projects */}
         <div className="flex-1 overflow-y-auto px-2 py-1" onClick={() => { setCtxMenu(null); setMoveMenu(null); }}>
@@ -1673,91 +1675,79 @@ export default function Home() {
           );
         })()}
 
-        {/* ── Bottom section ── */}
-        <div className="border-t border-neutral-200 dark:border-white/[0.06] pt-1.5 pb-1">
-
-          {/* These links are ALWAYS visible, logged in or not */}
-          <div className="px-2">
-            <button
-              onClick={() => { router.push("/library"); closeSidebarOnMobile(); }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] text-neutral-700 dark:text-white/75 hover:bg-neutral-100 dark:hover:bg-white/[0.05] transition-colors text-left"
-            >
-              <Folder className="w-3.5 h-3.5 flex-shrink-0" />
-              Library
-            </button>
-            {BOTTOM_LINK_DEFS.map(({ icon: Icon, key, href }) => (
-              <button
-                key={key}
-                onClick={() => { router.push(href); closeSidebarOnMobile(); }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] text-neutral-500 dark:text-white/40 hover:bg-neutral-100 dark:hover:bg-white/[0.05] hover:text-neutral-800 dark:hover:text-white/70 transition-colors text-left"
-              >
-                <Icon className="w-3.5 h-3.5 flex-shrink-0" />
-                {t[key]}
-              </button>
-            ))}
-            <button
-              onClick={() => { router.push("/upgrade"); closeSidebarOnMobile(); }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/[0.08] transition-colors text-left font-medium"
-            >
-              <Crown className="w-3.5 h-3.5 flex-shrink-0" />
-              {t.upgrade}
-            </button>
-          </div>
-
-          {/* Divider */}
-          <div className="mx-3 my-1.5 h-px bg-neutral-200 dark:bg-white/[0.05]" />
-
-          {/* User row — shows account info if logged in, Log in button if not */}
-          {authLoading ? (
-            <div className="flex items-center gap-3 px-4 py-3 mx-0">
-              <div className="w-8 h-8 rounded-full bg-neutral-200 dark:bg-white/[0.07] animate-pulse flex-shrink-0" />
-              <div className="flex-1 space-y-1.5">
-                <div className="h-2.5 w-24 rounded-full bg-neutral-200 dark:bg-white/[0.07] animate-pulse" />
-                <div className="h-2 w-32 rounded-full bg-neutral-200 dark:bg-white/[0.04] animate-pulse" />
+        {/* ── Bottom: the account row. Everything else lives in its menu, not in a long list. ── */}
+        <div className="relative px-2 pt-1.5 pb-2 border-t border-neutral-200/70 dark:border-white/[0.06]">
+          {menuOpen && (
+            <>
+              <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
+              <div role="menu" className="absolute z-50 bottom-full left-2 right-2 mb-1.5 p-1.5 rounded-2xl bg-white dark:bg-ink-850 border border-neutral-200/80 dark:border-white/[0.08] shadow-[0_12px_40px_rgba(0,0,0,0.18)]">
+                {user?.email && <p className="px-2.5 pt-1.5 pb-2 text-[12px] text-neutral-400 dark:text-white/35 truncate">{user.email}</p>}
+                {!isPro && (
+                  <button role="menuitem" onClick={() => { setMenuOpen(false); router.push("/upgrade"); closeSidebarOnMobile(); }} className="w-full flex items-center gap-2.5 px-2.5 h-9 rounded-[10px] text-[13.5px] text-neutral-800 dark:text-white/85 hover:bg-neutral-100 dark:hover:bg-white/[0.06] transition-colors text-left">
+                    <Crown className="w-4 h-4 flex-shrink-0 text-amber-500" />
+                    {t.upgrade}
+                  </button>
+                )}
+                {BOTTOM_LINK_DEFS.filter(({ key }) => user || key !== "settings").map(({ icon: Icon, key, href }) => (
+                  <button role="menuitem" key={key} onClick={() => { setMenuOpen(false); router.push(href); closeSidebarOnMobile(); }} className="w-full flex items-center gap-2.5 px-2.5 h-9 rounded-[10px] text-[13.5px] text-neutral-800 dark:text-white/85 hover:bg-neutral-100 dark:hover:bg-white/[0.06] transition-colors text-left">
+                    <Icon className="w-4 h-4 flex-shrink-0 text-neutral-500 dark:text-white/45" />
+                    {t[key]}
+                  </button>
+                ))}
+                {user && (
+                  <>
+                    <div className="mx-2 my-1 h-px bg-neutral-200/80 dark:bg-white/[0.06]" />
+                    <button role="menuitem" onClick={() => { logout(); setMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-2.5 h-9 rounded-[10px] text-[13.5px] text-neutral-800 dark:text-white/85 hover:bg-neutral-100 dark:hover:bg-white/[0.06] transition-colors text-left">
+                      <LogOut className="w-4 h-4 flex-shrink-0 text-neutral-500 dark:text-white/45" />
+                      {t.signOut}
+                    </button>
+                  </>
+                )}
               </div>
+            </>
+          )}
+
+          {authLoading ? (
+            <div className="flex items-center gap-3 px-2 h-12">
+              <div className="w-8 h-8 rounded-full bg-neutral-200 dark:bg-white/[0.07] animate-pulse flex-shrink-0" />
+              <div className="h-2.5 w-24 rounded-full bg-neutral-200 dark:bg-white/[0.07] animate-pulse" />
             </div>
           ) : user ? (
-            <div>
-              {/* Expandable: sign out */}
-              {menuOpen && (
-                <div className="px-2 pb-1">
-                  <button
-                    onClick={() => { logout(); setMenuOpen(false); }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/[0.08] transition-colors text-left"
-                  >
-                    <LogOut className="w-3.5 h-3.5 flex-shrink-0" />
-                    {t.signOut}
-                  </button>
+            <button
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              className="w-full flex items-center gap-2.5 px-2 h-12 rounded-xl hover:bg-neutral-200/60 dark:hover:bg-white/[0.06] transition-colors"
+            >
+              {user.photoURL ? (
+                <img src={user.photoURL} alt="" className="w-8 h-8 rounded-full flex-shrink-0 object-cover ring-1 ring-black/5 dark:ring-white/10" />
+              ) : (
+                <div className="w-8 h-8 rounded-full bg-neutral-800 dark:bg-white/[0.14] flex items-center justify-center flex-shrink-0">
+                  <span className="text-white text-[13px] font-semibold">{getDisplayName(user)[0].toUpperCase()}</span>
                 </div>
               )}
-              <button
-                onClick={() => setMenuOpen((v) => !v)}
-                className="w-full flex items-center gap-3 px-4 py-3 hover:bg-neutral-100 dark:hover:bg-white/[0.05] transition-colors rounded-xl mx-0"
-              >
-                {user.photoURL ? (
-                  <img src={user.photoURL} alt="avatar" className="w-8 h-8 rounded-full flex-shrink-0 object-cover ring-1 ring-black/5 dark:ring-white/10" />
-                ) : (
-                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-brand-500 to-brand-600 flex items-center justify-center flex-shrink-0 shadow-sm">
-                    <span className="text-white text-[13px] font-semibold">{getDisplayName(user)[0].toUpperCase()}</span>
-                  </div>
-                )}
-                <div className="flex-1 text-left min-w-0">
-                  <p className="text-[13px] font-semibold text-neutral-800 dark:text-white/85 truncate leading-tight">{getDisplayName(user)}</p>
-                  {user.email && <p className="text-[11px] text-neutral-400 dark:text-white/30 truncate mt-0.5">{user.email}</p>}
-                </div>
-                <ChevronUp className={`w-3.5 h-3.5 text-neutral-400 dark:text-white/25 flex-shrink-0 transition-transform duration-200 ${menuOpen ? "rotate-0" : "rotate-180"}`} />
-              </button>
-            </div>
+              <div className="flex-1 text-left min-w-0">
+                <p className="text-[13.5px] font-medium text-neutral-900 dark:text-white/90 truncate leading-tight">{getDisplayName(user)}</p>
+                <p className="text-[11.5px] text-neutral-500 dark:text-white/40 truncate mt-0.5">{isPro ? "Pro" : "Free"}</p>
+              </div>
+              <ChevronsUpDown className="w-3.5 h-3.5 text-neutral-400 dark:text-white/30 flex-shrink-0" />
+            </button>
           ) : (
-            <div className="px-2 pb-1">
+            <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setShowLogin(true)}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-neutral-100 dark:hover:bg-white/[0.05] transition-colors"
+                className="flex-1 h-10 rounded-full bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 text-[13.5px] font-medium hover:opacity-90 transition-opacity"
               >
-                <div className="w-8 h-8 rounded-full bg-neutral-200 dark:bg-white/[0.08] flex items-center justify-center flex-shrink-0">
-                  <LogIn className="w-4 h-4 text-neutral-500 dark:text-neutral-400" />
-                </div>
-                <span className="text-[13px] font-medium text-neutral-700 dark:text-white/60">{t.signIn}</span>
+                {t.signIn}
+              </button>
+              <button
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                aria-label="More"
+                className="w-10 h-10 rounded-full flex items-center justify-center text-neutral-600 dark:text-white/60 hover:bg-neutral-200/60 dark:hover:bg-white/[0.06] transition-colors flex-shrink-0"
+              >
+                <MoreHorizontal className="w-4 h-4" />
               </button>
             </div>
           )}
@@ -1787,68 +1777,76 @@ export default function Home() {
 
         {/* Top bar */}
         <header className="flex items-center gap-2 px-3 py-2.5">
-          {/* Left: sidebar toggle */}
-          <button
-            onClick={() => setSidebarOpen((v) => !v)}
-            className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-neutral-100 dark:hover:bg-white/[0.08] transition-colors text-neutral-400 dark:text-white/40 flex-shrink-0"
-          >
-            <PanelLeft className="w-4 h-4" />
-          </button>
+          {/* Left: open the sidebar and start a chat, shown while the sidebar is closed (it has its own). */}
+          <div className={`flex items-center gap-0.5 flex-shrink-0 ${sidebarOpen && !isMobile ? "invisible w-9" : ""}`}>
+            <button
+              onClick={() => setSidebarOpen((v) => !v)}
+              aria-label="Open sidebar"
+              title="Open sidebar"
+              className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-neutral-100 dark:hover:bg-white/[0.08] transition-colors text-neutral-500 dark:text-white/50"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+            {!isMobile && (
+              <button
+                onClick={newChat}
+                aria-label="New chat"
+                title="New chat"
+                className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-neutral-100 dark:hover:bg-white/[0.08] transition-colors text-neutral-500 dark:text-white/50"
+              >
+                <SquarePen className="w-4 h-4" />
+              </button>
+            )}
+          </div>
 
-          {/* Center: model selector (ChatGPT style) */}
+          {/* Center: model picker */}
           <div className="flex-1 flex items-center justify-center">
             <div className="relative">
               <button
                 onClick={() => setModelDropOpen(v => !v)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:bg-neutral-100 dark:hover:bg-white/[0.07] transition-colors group"
+                aria-haspopup="listbox"
+                aria-expanded={modelDropOpen}
+                className="flex items-center gap-1.5 pl-3 pr-2.5 py-1.5 rounded-full hover:bg-neutral-100 dark:hover:bg-white/[0.07] transition-colors group"
               >
-                <span className="font-semibold text-neutral-900 dark:text-white text-[15px]">tatAI</span>
-                <span className={`text-[13px] font-medium ${activeModelDef.color}`}>{activeModelDef.fullName}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-neutral-400 dark:text-white/30 group-hover:text-neutral-600 dark:group-hover:text-white/60 transition-colors" />
+                <span className="font-semibold text-neutral-900 dark:text-white text-[15px] tracking-[-0.01em]">tatAI</span>
+                <span className="text-[15px] text-neutral-500 dark:text-white/55">{activeModelDef.short}</span>
+                <ChevronDown className={`w-3.5 h-3.5 text-neutral-400 dark:text-white/35 transition-transform ${modelDropOpen ? "rotate-180" : ""}`} />
               </button>
 
               {modelDropOpen && (
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setModelDropOpen(false)} />
-                  <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 z-40 w-[230px] bg-white dark:bg-ink-850 border border-neutral-200 dark:border-white/[0.08] rounded-2xl shadow-xl overflow-hidden">
-                    <div className="px-3 py-2.5 border-b border-neutral-100 dark:border-white/[0.05]">
-                      <p className="text-[11px] font-semibold text-neutral-400 dark:text-neutral-500 uppercase tracking-wider">Choose model</p>
-                    </div>
+                  <div role="listbox" aria-label="Model" className="absolute top-full mt-2 left-1/2 -translate-x-1/2 z-40 w-[304px] max-w-[calc(100vw-24px)] p-1.5 bg-white dark:bg-ink-850 border border-neutral-200/80 dark:border-white/[0.08] rounded-2xl shadow-[0_12px_40px_rgba(0,0,0,0.16)]">
                     {TATAI_MODELS.map((m) => {
                       const Icon = m.icon;
-                      const isActive = m.id === selectedModel;
-                      const locked = m.proOnly && !isPro;
+                      const isActive = m.id === effectiveModel;
+                      const locked = m.pro && !isPro;
                       return (
                         <button
                           key={m.id}
+                          role="option"
+                          aria-selected={isActive}
                           onClick={() => {
-                            if (locked) { setModelDropOpen(false); router.push("/upgrade"); return; }
-                            setSelectedModel(m.id); setModelDropOpen(false);
+                            setModelDropOpen(false);
+                            if (locked) { router.push("/upgrade"); return; }
+                            setSelectedModel(m.id);
                           }}
-                          className={`w-full flex items-center gap-3 px-3 py-2.5 transition-colors text-left ${
-                            locked
-                              ? "opacity-60 cursor-pointer hover:bg-amber-50/50 dark:hover:bg-amber-400/5"
-                              : `hover:bg-neutral-50 dark:hover:bg-white/[0.05] ${isActive ? "bg-neutral-50 dark:bg-white/[0.04]" : ""}`
-                          }`}
+                          className={`w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl text-left transition-colors hover:bg-neutral-100 dark:hover:bg-white/[0.06] ${isActive ? "bg-neutral-100/70 dark:bg-white/[0.04]" : ""}`}
                         >
-                          <div className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 ${m.bg}`}>
-                            <Icon className={`w-3.5 h-3.5 ${m.color}`} />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <p className="text-[13px] font-semibold text-neutral-800 dark:text-white/80">{m.fullName}</p>
-                              <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
-                                m.badge === "Fast" ? "bg-amber-100 dark:bg-amber-400/10 text-amber-600 dark:text-amber-400" :
-                                m.badge === "Default" ? "bg-brand-100 dark:bg-brand-400/10 text-brand-600 dark:text-brand-400" :
-                                "bg-brand-100 dark:bg-brand-400/10 text-brand-600 dark:text-brand-400"
-                              }`}>{m.badge}</span>
-                            </div>
-                            <p className="text-[11px] text-neutral-400 dark:text-neutral-500">{t[m.descKey as keyof typeof t]}</p>
-                          </div>
+                          <span className={`w-9 h-9 rounded-[10px] flex items-center justify-center flex-shrink-0 ${m.pro ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" : "bg-brand-500 text-white"}`}>
+                            <Icon className="w-[18px] h-[18px]" />
+                          </span>
+                          <span className="flex-1 min-w-0">
+                            <span className="flex items-center gap-1.5">
+                              <span className="text-[14px] font-semibold text-neutral-900 dark:text-white">{m.name}</span>
+                              {m.pro && <span className="text-[10px] font-semibold tracking-wide px-1.5 py-[1px] rounded-full bg-amber-100 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300">PRO</span>}
+                            </span>
+                            <span className="block text-[12.5px] leading-snug text-neutral-500 dark:text-white/50">{m.tagline}</span>
+                          </span>
                           {locked ? (
-                            <Crown className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
+                            <span className="text-[12px] font-medium text-brand-600 dark:text-brand-300 flex-shrink-0">Upgrade</span>
                           ) : isActive ? (
-                            <Check className="w-3.5 h-3.5 text-brand-500 flex-shrink-0" />
+                            <Check className="w-4 h-4 text-brand-500 flex-shrink-0" />
                           ) : null}
                         </button>
                       );
@@ -1894,8 +1892,8 @@ export default function Home() {
           {messages.length === 0 ? (
             /* ── Welcome screen: greeting sits directly above the composer ── */
             <div className="flex flex-col items-center justify-end min-h-full px-4 pb-5 sm:pb-7 pt-10">
-              <TataILogo className="w-10 h-10 mb-5" />
-              <h1 className="text-[26px] sm:text-[34px] font-semibold tracking-[-0.02em] text-neutral-900 dark:text-white text-center leading-[1.15]">
+              <TataILogo className="w-11 h-11 mb-6 shadow-[0_8px_24px_-8px_rgba(124,92,255,0.55)]" />
+              <h1 className="text-[28px] sm:text-[38px] font-semibold tracking-[-0.03em] text-neutral-900 dark:text-white text-center leading-[1.1]">
                 {t.howCanIHelp}
               </h1>
               <p className="text-neutral-500 dark:text-white/45 text-[14px] sm:text-[15px] mt-2 text-center max-w-[380px] leading-relaxed">
@@ -2221,15 +2219,15 @@ export default function Home() {
               {(() => {
                 if (!hydrated) return null; // localStorage counts only after hydration
                 if (!user) {
-                  const n = 4 - parseInt(localStorage.getItem("tatai_guest_msgs") ?? "0");
+                  const n = PLANS.guest.messages!.limit - parseInt(localStorage.getItem("tatai_guest_msgs") ?? "0");
                   return n > 0 ? `${n} free message${n !== 1 ? "s" : ""} left — sign in for more` : null;
                 }
                 if (!isPro) {
-                  const WINDOW_MS = 5 * 60 * 60 * 1000;
+                  const WINDOW_MS = PLANS.free.messages!.windowSec * 1000;
                   const stored = localStorage.getItem(`tatai_free_msgs_${user.uid}`);
                   const win: { start: number; count: number } = stored ? JSON.parse(stored) : { start: Date.now(), count: 0 };
                   const count = (Date.now() - win.start >= WINDOW_MS) ? 0 : win.count;
-                  const n = 10 - count;
+                  const n = PLANS.free.messages!.limit - count;
                   return n > 0 ? `${n} free message${n !== 1 ? "s" : ""} left — upgrade for unlimited` : "Upgrade to Pro for unlimited messages";
                 }
                 return null;
@@ -2474,14 +2472,14 @@ export default function Home() {
               <div className="w-14 h-14 rounded-2xl bg-brand-50 dark:bg-brand-500/10 flex items-center justify-center mb-1">
                 <Crown className="w-7 h-7 text-brand-600 dark:text-brand-400" />
               </div>
-              <h2 className="text-lg font-bold text-neutral-900 dark:text-white">You&apos;ve used all 10 free messages</h2>
+              <h2 className="text-lg font-bold text-neutral-900 dark:text-white">You&apos;ve used all {PLANS.free.messages!.limit} free messages</h2>
               {msgLimitResetAt ? (
                 <p className="text-sm text-neutral-500 dark:text-white/50 leading-relaxed">
                   Free resets in <span className="font-semibold text-neutral-700 dark:text-white/80">{formatTimeRemaining(msgLimitResetAt)}</span> — or go Pro now and never wait again.
                 </p>
               ) : (
                 <p className="text-sm text-neutral-500 dark:text-white/50 leading-relaxed">
-                  Upgrade to <span className="font-semibold text-brand-600 dark:text-brand-400">tatAI Pro</span> for unlimited messages + Orion.
+                  Upgrade to <span className="font-semibold text-brand-600 dark:text-brand-400">tatAI Pro</span> for unlimited messages and tatAI Max.
                 </p>
               )}
               <div className="w-full mt-3 grid grid-cols-2 gap-2 text-left">

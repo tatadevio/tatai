@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { creationId, saveCreation } from "@/lib/library";
-import { Download, Film, ImageIcon, Loader2, LogIn, RotateCcw } from "lucide-react";
+import { Download, ImageIcon, Loader2, LogIn, RotateCcw } from "lucide-react";
 
 /**
  * Images and videos the assistant creates.
@@ -16,10 +16,8 @@ import { Download, Film, ImageIcon, Loader2, LogIn, RotateCcw } from "lucide-rea
  */
 
 type ImageState = { status: "working" | "done" | "error"; url?: string; error?: string };
-type VideoState = { status: "idle" | "starting" | "working" | "done" | "error"; task?: string; url?: string; cover?: string; error?: string; needsSignIn?: boolean };
 
 const images = new Map<string, ImageState>();
-const videos = new Map<string, VideoState>();
 /** Image files that have finished downloading. */
 const loaded = new Set<string>();
 const listeners = new Set<() => void>();
@@ -162,99 +160,12 @@ export function ImageCard({ raw }: { raw: string }) {
 
 // ── Video ───────────────────────────────────────────────────────────────────
 
-async function pollVideo(raw: string, task: string) {
-  for (let attempt = 0; attempt < 120; attempt++) {
-    await new Promise((r) => setTimeout(r, attempt < 6 ? 5000 : 8000));
-    try {
-      const res = await fetch(`/api/media/video?task=${task}`, { headers: authHeaders() });
-      const data = await res.json().catch(() => ({}));
-      if (data.status === "done" && data.url) { videos.set(raw, { status: "done", task, url: data.url, cover: data.cover }); notify(); return; }
-      if (data.status === "failed" || res.status === 404) break;
-    } catch { /* keep waiting */ }
-  }
-  videos.set(raw, { status: "error", task, error: explain(undefined, "video") });
-  notify();
-}
-
-async function createVideo(raw: string, req: { prompt: string; size?: string; duration?: number }) {
-  videos.set(raw, { status: "starting" });
-  notify();
-  try {
-    const res = await fetch("/api/media/video", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders() },
-      body: JSON.stringify({ prompt: req.prompt, size: req.size, duration: req.duration }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.task) {
-      videos.set(raw, { status: "error", error: explain(data.error, "video", data.limit), needsSignIn: needsSignIn(data.error) });
-    } else if (data.status === "done" && data.url) {
-      videos.set(raw, { status: "done", task: data.task, url: data.url, cover: data.cover });
-    } else {
-      videos.set(raw, { status: "working", task: data.task });
-      void pollVideo(raw, data.task);
-    }
-  } catch {
-    videos.set(raw, { status: "error", error: explain(undefined, "video") });
-  }
-  notify();
-}
-
+/** Video creation is switched off for now. Older chats may still hold a video request: say so plainly. */
 export function VideoCard({ raw }: { raw: string }) {
-  useStore();
-  const req = parse(raw);
-  const state = videos.get(raw) ?? { status: "idle" as const };
-  const frame = "my-3 rounded-2xl border border-neutral-200 dark:border-white/[0.09] bg-neutral-50 dark:bg-white/[0.03] overflow-hidden whitespace-normal text-left max-w-[560px]";
-
-  if (!req) {
-    return <div className={`${frame} px-4 py-3.5 text-[13px] text-neutral-400 dark:text-white/40`} style={PLAIN_TEXT} role="status">Preparing the video…</div>;
-  }
-  if (state.status === "done" && state.url) {
-    return (
-      <figure className={frame} style={PLAIN_TEXT}>
-        <video src={state.url} poster={state.cover} controls playsInline className="block w-full h-auto bg-black" />
-        <figcaption className="flex items-center justify-end px-3 py-2 border-t border-neutral-200 dark:border-white/[0.07]">
-          <a href={state.url} target="_blank" rel="noopener noreferrer" download className="inline-flex items-center gap-1.5 text-[12.5px] text-brand-600 dark:text-brand-400 hover:underline">
-            <Download className="w-3.5 h-3.5" /> Download video
-          </a>
-        </figcaption>
-      </figure>
-    );
-  }
-
-  const busy = state.status === "starting" || state.status === "working";
+  void raw;
   return (
-    <div className={`${frame} px-4 py-4`} style={PLAIN_TEXT}>
-      <p className="flex items-center gap-2 text-[13.5px] font-semibold text-neutral-800 dark:text-white/90">
-        <Film className="w-4 h-4 text-brand-600 dark:text-brand-400" /> Video, {req.duration ?? 5} seconds
-      </p>
-      <p className="mt-1.5 text-[13.5px] text-neutral-600 dark:text-white/60 leading-relaxed">{req.prompt}</p>
-      {busy ? (
-        <p className="mt-3 flex items-center gap-2 text-[13px] text-neutral-500 dark:text-white/50" role="status">
-          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Creating the video. This takes a minute or two; you can keep chatting.
-        </p>
-      ) : (
-        <>
-          {state.status === "error" && <p className="mt-3 text-[13px] text-red-600 dark:text-red-300" role="alert">{state.error}</p>}
-          {/* Videos are the costly item, so they start on a click, never by themselves. */}
-          {state.needsSignIn && !getToken() && openSignIn ? (
-            // Signed out: the useful next step is signing in; afterwards the card offers "Create video" again.
-            <button
-              onClick={() => { videos.set(raw, { status: "idle" }); notify(); openSignIn?.(); }}
-              className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-brand-700 transition-colors"
-            >
-              <LogIn className="w-4 h-4" /> Sign in
-            </button>
-          ) : (
-            <button
-              onClick={() => void createVideo(raw, req)}
-              className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-brand-700 transition-colors"
-            >
-              <Film className="w-4 h-4" /> {state.status === "error" ? "Try again" : "Create video"}
-            </button>
-          )}
-        </>
-      )}
+    <div className="my-4 max-w-[520px] rounded-xl border border-neutral-200 dark:border-white/[0.08] bg-neutral-50 dark:bg-ink-850 px-4 py-3.5 text-[13px] text-neutral-500 dark:text-white/50 whitespace-normal" style={PLAIN_TEXT} role="status">
+      Video creation is not available yet. It is coming soon.
     </div>
   );
 }

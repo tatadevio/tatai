@@ -1,6 +1,7 @@
 import { FREE_LIMIT, getUsage, getUser } from "@/lib/db";
 import { getCaller } from "@/lib/guard";
 import { getRedis } from "@/lib/redis";
+import { PLANS } from "@/lib/plans";
 
 export const runtime = "nodejs";
 
@@ -8,7 +9,7 @@ export const runtime = "nodejs";
 const MAX_CHATS = 2000;
 const MAX_LIBRARY = 300;
 const MAX_PROJECTS = 200;
-const WINDOW_HOURS = 5;
+const WINDOW_HOURS = PLANS.free.messages!.windowSec / 3600;
 const CHAT_DAYS = 30;
 
 async function owner(req: Request) {
@@ -30,8 +31,14 @@ export async function GET(req: Request) {
   const library = { count: 0, bytes: 0 };
   let projects = 0;
   let avatarBytes = 0;
+  const images = { used: 0, limit: PLANS[pro ? "pro" : "free"].imagesPerDay, resetAt: null as number | null };
 
   if (redis) {
+    // The image allowance is the same counter the image route spends from.
+    const [imageCount, imageTtl] = await Promise.all([redis.get<number>(`rl:image:${uid}`), redis.pttl(`rl:image:${uid}`)]);
+    images.used = Math.min(Number(imageCount ?? 0), images.limit);
+    images.resetAt = images.used > 0 && imageTtl > 0 ? Date.now() + imageTtl : null;
+
     const [chatIds, libraryIds, avatarLen, projectList] = await Promise.all([
       redis.smembers(`conv-index:${uid}`),
       redis.zrange(`library:${uid}`, 0, -1) as Promise<string[]>,
@@ -79,6 +86,8 @@ export async function GET(req: Request) {
         windowHours: WINDOW_HOURS,
         total: user?.messages_total ?? 0,
       },
+      images,
+      models: PLANS[pro ? "pro" : "free"].models,
       storage: {
         chats: { ...chats, limit: MAX_CHATS, keptDays: CHAT_DAYS },
         library: { ...library, limit: MAX_LIBRARY },

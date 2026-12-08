@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Download, ExternalLink, FileText, Film, Globe, ImageIcon, PenTool, Presentation, Smartphone, Trash2, X } from "lucide-react";
+import { ArrowLeft, Download, ExternalLink, FileText, Globe, ImageIcon, PenTool, Presentation, Smartphone, Trash2, X } from "lucide-react";
 import { TataILogo } from "@/components/Logo";
 import { useAuth } from "@/context/AuthContext";
 import { DesignBoard, bundle, isDesign, zip, type ProjectFile } from "@/components/ProjectArtifact";
@@ -16,7 +16,6 @@ const STARTERS = [
   { key: "image", label: "Image", hint: "Illustrations, posters, banners", icon: ImageIcon, tint: "bg-amber-500/15 text-amber-600 dark:text-amber-300" },
   { key: "slides", label: "Presentation", hint: "Slides you can click through", icon: Presentation, tint: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300" },
   { key: "document", label: "Document", hint: "Reports, plans, letters", icon: FileText, tint: "bg-sky-500/15 text-sky-600 dark:text-sky-300" },
-  { key: "video", label: "Video", hint: "A short clip from a description", icon: Film, tint: "bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-300" },
 ] as const;
 
 const KIND_LABEL: Record<Creation["kind"], string> = { site: "Website", page: "Page", image: "Image" };

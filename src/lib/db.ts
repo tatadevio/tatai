@@ -1,4 +1,5 @@
 import { getRedis } from "./redis";
+import { PLANS } from "./plans";
 
 export type Plan = "free" | "pro";
 
@@ -53,8 +54,8 @@ export interface PaymentRecord {
   createdAt: string;
 }
 
-export const FREE_LIMIT = 10;
-const WINDOW_MS = 5 * 60 * 60 * 1000; // 5-hour rolling window
+export const FREE_LIMIT = PLANS.free.messages!.limit;
+const WINDOW_MS = PLANS.free.messages!.windowSec * 1000;
 
 function userKey(uid: string) {
   return `user:${uid}`;

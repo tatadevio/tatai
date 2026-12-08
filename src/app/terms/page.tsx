@@ -18,7 +18,7 @@ export default function TermsPage() {
     {
       title: "Description of Service",
       content:
-        "tatAI is an AI assistant product operated by tatadev LLC. It provides chat and related features (such as file analysis, voice, and web lookup where available). Flash, Nova, and Orion are product tier names inside tatAI. Responses are generated using third-party AI models selected by tatadev for each tier.",
+        "tatAI is an AI assistant product operated by tatadev LLC. It provides chat and related features (such as file analysis, voice, and web lookup where available). tatAI Brain and tatAI Max are model names inside tatAI. Responses are generated using third-party AI models selected by tatadev for each tier.",
     },
     {
       title: "No Guarantee of Accuracy",
@@ -43,7 +43,7 @@ export default function TermsPage() {
     {
       title: "Subscriptions & Payments",
       content:
-        "Pro plans unlock higher usage and Pro-tier features (such as Orion access). Current pricing includes monthly ($9.99) and yearly ($79.99) options, billed via PayPal. Prices may change with notice on the upgrade page. You may cancel future renewals according to PayPal/your payment method rules. Unless required by law, fees already paid for a billing period are generally non-refundable.",
+        "Pro plans unlock higher usage and Pro-tier features (such as tatAI Max). Current pricing includes monthly ($9.99) and yearly ($79.99) options, billed via PayPal. Prices may change with notice on the upgrade page. You may cancel future renewals according to PayPal/your payment method rules. Unless required by law, fees already paid for a billing period are generally non-refundable.",
     },
     {
       title: "Intellectual Property",

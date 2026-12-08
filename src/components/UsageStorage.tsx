@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { User } from "firebase/auth";
+import { MODELS, MODEL_IDS } from "@/lib/plans";
 import { Crown, MessageSquare, FolderOpen, Images, HardDrive, RefreshCw, Trash2 } from "lucide-react";
 
 type Usage = {
@@ -11,6 +12,8 @@ type Usage = {
   proExpiresAt: string | null;
   renews: boolean;
   messages: { used: number; limit: number | null; resetAt: number | null; windowHours: number; total: number };
+  images: { used: number; limit: number; resetAt: number | null };
+  models: string[];
   storage: {
     chats: { count: number; bytes: number; limit: number; keptDays: number };
     library: { count: number; bytes: number; limit: number };
@@ -265,6 +268,27 @@ export function UsageStorage({ user }: { user: User }) {
                   )}
                 </>
               )}
+            </div>
+
+            {/* Images */}
+            <div className="px-6 py-5">
+              <div className="flex items-baseline justify-between gap-4 mb-2.5">
+                <p className="text-sm font-medium text-neutral-700 dark:text-white/70">Images today</p>
+                <p className="text-sm text-neutral-500 dark:text-white/40 tabular-nums">{data.images.limit > 0 ? Math.round((data.images.used / data.images.limit) * 100) : 0}% used</p>
+              </div>
+              <Bar value={data.images.used} max={data.images.limit} label="Images created today" />
+              <div className="flex items-baseline justify-between gap-4 mt-2.5">
+                <p className={`${muted} tabular-nums`}>{data.images.used} of {data.images.limit} images · {Math.max(0, data.images.limit - data.images.used)} left</p>
+                <p className={muted}>{data.images.resetAt && data.images.resetAt > now ? `Resets in ${formatIn(data.images.resetAt - now)}` : "Resets a day after the first image"}</p>
+              </div>
+            </div>
+
+            {/* Models */}
+            <div className="px-6 py-4 flex items-center justify-between gap-4">
+              <p className="text-sm font-medium text-neutral-700 dark:text-white/70">Models</p>
+              <p className="text-sm text-neutral-500 dark:text-white/40 text-right">
+                {MODEL_IDS.map((id) => `${MODELS[id].name}${data.models.includes(id) ? "" : " (Pro)"}`).join(" · ")}
+              </p>
             </div>
 
             {/* Totals */}

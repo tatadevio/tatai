@@ -7,6 +7,7 @@ import { Check, ArrowLeft, Crown, LogIn, Minus } from "lucide-react";
 import { TataILogo } from "@/components/Logo";
 import { useAuth } from "@/context/AuthContext";
 import type { BillingPlan } from "@/components/PayPalBox";
+import { MODELS, PLANS, windowLabel } from "@/lib/plans";
 
 const PayPalBox = dynamic(() => import("@/components/PayPalBox"), {
   ssr: false,
@@ -15,27 +16,30 @@ const PayPalBox = dynamic(() => import("@/components/PayPalBox"), {
   ),
 });
 
+// Every number here comes from the plan definitions the server enforces.
+const FREE_MESSAGES = `${PLANS.free.messages!.limit} messages every ${windowLabel(PLANS.free.messages!.windowSec)}`;
+
 const FREE_FEATURES = [
-  "10 messages every 5 hours",
-  "Zara and Nova models",
+  FREE_MESSAGES,
+  `${MODELS.brain.name}, the everyday model`,
   "File and image uploads, web browsing",
-  "8 images and 1 video a day",
+  `${PLANS.free.imagesPerDay} images a day`,
 ];
 
 const PRO_FEATURES = [
   "Unlimited messages",
-  "Orion, the deep reasoning model",
-  "100 images a day",
-  "20 videos a day",
+  `${MODELS.max.name}, for deeper reasoning`,
+  `${PLANS.pro.imagesPerDay} images a day, in higher quality`,
+  "Everything in Free",
 ];
 
 /** Free and Pro side by side. `null` means not included. */
 const COMPARE: [string, string | null, string | null][] = [
-  ["Messages", "10 every 5 hours", "Unlimited*"],
-  ["Models", "Zara, Nova", "Zara, Nova, Orion"],
-  ["Orion deep reasoning", null, "Included"],
-  ["Images", "8 a day", "100 a day"],
-  ["Videos (5 or 10 seconds)", "1 a day", "20 a day"],
+  ["Messages", `${PLANS.free.messages!.limit} every ${windowLabel(PLANS.free.messages!.windowSec)}`, "Unlimited*"],
+  [MODELS.brain.name, "Included", "Included"],
+  [`${MODELS.max.name} (deeper reasoning)`, null, "Included"],
+  ["Images", `${PLANS.free.imagesPerDay} a day`, `${PLANS.pro.imagesPerDay} a day`],
+  ["Image quality", "Standard", "Higher"],
   ["File and image uploads, web browsing", "Included", "Included"],
 ];
 
@@ -196,7 +200,7 @@ export default function UpgradePage() {
             <Check className="w-8 h-8 text-white" strokeWidth={2.5} />
           </div>
           <h2 className="text-3xl sm:text-4xl font-semibold tracking-tight mb-3">You are on Pro</h2>
-          <p className="text-neutral-500 dark:text-white/50">The message limit is lifted and Orion is unlocked.</p>
+          <p className="text-neutral-500 dark:text-white/50">The message limit is lifted and tatAI Max is unlocked.</p>
           <p className="text-neutral-400 dark:text-white/30 text-sm mt-2">Taking you back to the chat…</p>
         </div>
       ) : (
@@ -204,8 +208,8 @@ export default function UpgradePage() {
           <div className="text-center max-w-4xl mx-auto">
             <h1 className="text-[40px] sm:text-[64px] font-semibold tracking-[-0.035em] leading-[1.02]">Stop counting messages.</h1>
             <p className="mt-5 text-lg sm:text-xl text-neutral-500 dark:text-white/55 leading-relaxed max-w-2xl mx-auto">
-              Pro removes the message limit, adds Orion for the hard problems, and gives you far more images and
-              videos every day.
+              Pro removes the message limit, adds tatAI Max for the hard problems, and gives you far more images
+              every day.
             </p>
           </div>
 

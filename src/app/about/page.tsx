@@ -49,7 +49,7 @@ export default function AboutPage() {
 
         <div className="bg-white dark:bg-ink-900 border border-neutral-200 dark:border-white/[0.07] rounded-2xl p-6 text-center space-y-2">
           <p className="text-sm text-neutral-500 dark:text-white/40">tatAI — AI assistant product by tatadev LLC.</p>
-          <p className="text-xs text-neutral-400 dark:text-white/20">Flash, Nova, and Orion are tatAI product tiers powered by modern third-party AI models.</p>
+          <p className="text-xs text-neutral-400 dark:text-white/20">tatAI Brain and tatAI Max are tatAI models powered by modern third-party AI models.</p>
           <p className="text-xs text-neutral-400 dark:text-white/20">tatadev LLC · Kyrgyzstan · INN: 02303202010221</p>
           <p className="text-xs text-neutral-400 dark:text-white/20">
             Contact:{" "}

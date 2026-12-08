@@ -155,6 +155,13 @@
     scroll-behavior: smooth;
   }
 
+  /* Interface text: slightly tight, with the cleaner alternates (single-storey digits stay tabular where asked). */
+  body { letter-spacing: -0.006em; font-feature-settings: "cv11", "ss03", "calt"; }
+  h1, h2, h3 { letter-spacing: -0.02em; }
+
+  /* One icon weight everywhere: lighter than the library default, like the system icons it sits beside. */
+  svg.lucide { stroke-width: 1.7; }
+
   /* Better focus rings */
   :focus-visible {
     outline: 2px solid var(--color-brand-500);
