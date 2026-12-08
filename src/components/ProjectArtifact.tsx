@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { creationId, saveCreation } from "@/lib/library";
-import { Check, Code2, Copy, Download, ExternalLink, Eye, FileCode2, Loader2, Maximize2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Code2, Copy, Download, ExternalLink, Eye, FileCode2, LayoutGrid, Loader2, Maximize2, Minus, Plus, X } from "lucide-react";
 
 /**
  * A multi-file project written by the assistant (index.html, styles.css,
@@ -25,27 +25,59 @@ function keyFor(files: ProjectFile[]) {
   return h.toString(36);
 }
 
-const FENCE = /```([\w+#-]+)[ \t]+([\w][\w./-]*\.[A-Za-z0-9]+)[ \t]*\n([\s\S]*?)(?:\n```|$)/g;
+const FENCE = /```([\w+#-]*)[ \t]*([^\n`]*)\n([\s\S]*?)(?:\n```|$)/g;
+const FILE_NAME = /^[\w][\w./-]*\.[A-Za-z0-9]+$/;
+const WEB_LANG: Record<string, "html" | "css" | "js"> = { html: "html", htm: "html", css: "css", js: "js", javascript: "js", mjs: "js" };
 
 /**
- * Find named file blocks in a reply. With two or more files (or one named file
- * that other files refer to), the blocks are replaced by a single marker block
- * that the chat renders as a project card. Otherwise the text is returned as is.
+ * Find the files of a project in a reply. Files are named on the code fence
+ * (```css styles.css). When the reply holds a full HTML page together with CSS
+ * or JavaScript blocks that were left unnamed, those are taken as its files too
+ * (index.html, styles.css, script.js), so the preview is never an unstyled page.
+ * With two or more files the blocks are replaced by one marker block that the
+ * chat renders as a project card. Otherwise the text is returned as is.
  */
 export function extractProject(markdown: string): string {
   if (!markdown.includes("```")) return markdown;
-  const files: ProjectFile[] = [];
-  const spans: [number, number][] = [];
+  type Block = { lang: string; name: string; code: string; done: boolean; span: [number, number] };
+  const blocks: Block[] = [];
   FENCE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = FENCE.exec(markdown))) {
     const whole = m[0];
     const done = whole.endsWith("\n```");
-    files.push({ lang: m[1].toLowerCase(), path: m[2].replace(/^\.?\//, ""), code: m[3], done });
-    spans.push([m.index, m.index + whole.length]);
+    const name = m[2].trim().replace(/^\.?\//, "");
+    blocks.push({ lang: m[1].toLowerCase(), name: FILE_NAME.test(name) ? name : "", code: m[3], done, span: [m.index, m.index + whole.length] });
     if (!done) break;
   }
-  if (files.length < 2) return markdown;
+
+  // A full page plus separate style or script blocks is a website, named or not.
+  const isPage = (b: Block) => WEB_LANG[b.lang] === "html" && /<!doctype|<html[\s>]/i.test(b.code);
+  const website = blocks.some(isPage) && blocks.some((b) => !isPage(b) && (b.name || WEB_LANG[b.lang] === "css" || WEB_LANG[b.lang] === "js"));
+  if (website) {
+    const taken = new Set(blocks.map((b) => b.name).filter(Boolean));
+    const pages = blocks.filter(isPage).map((b) => b.code).join("\n");
+    const refs = (re: RegExp) => [...pages.matchAll(re)].map((r) => r[1].replace(/^\.?\//, "")).filter((n) => FILE_NAME.test(n));
+    const pick = (wanted: string[], base: string, ext: string) => {
+      const free = wanted.find((n) => !taken.has(n));
+      let name = free ?? `${base}.${ext}`;
+      for (let i = 2; taken.has(name); i++) name = `${base}-${i}.${ext}`;
+      taken.add(name);
+      return name;
+    };
+    for (const b of blocks) {
+      if (b.name) continue;
+      const kind = WEB_LANG[b.lang];
+      if (kind === "html" && isPage(b)) b.name = pick([], taken.has("index.html") ? "page" : "index", "html");
+      else if (kind === "css") b.name = pick(refs(/<link[^>]*href=["']([^"']+\.css)["']/gi), "styles", "css");
+      else if (kind === "js") b.name = pick(refs(/<script[^>]*src=["']([^"']+\.m?js)["']/gi), "script", "js");
+    }
+  }
+
+  const named = blocks.filter((b) => b.name);
+  if (named.length < 2) return markdown;
+  const files: ProjectFile[] = named.map((b) => ({ lang: b.lang, path: b.name, code: b.code, done: b.done }));
+  const spans = named.map((b) => b.span);
 
   // Later versions of the same path replace earlier ones.
   const byPath = new Map<string, ProjectFile>();
@@ -75,13 +107,29 @@ export function bundle(files: ProjectFile[], page: string): string {
   const get = (p: string) => files.find((f) => f.path === p || f.path.endsWith("/" + p) || p.endsWith("/" + f.path));
   const html = get(page)?.code ?? "";
   let out = html;
+  const styles: ProjectFile[] = [];
+  const scripts: ProjectFile[] = [];
+  let linkedStyles = 0;
+  let linkedScripts = 0;
+  const safeJs = (code: string) => code.replace(/<\/script/gi, "<\\/script");
   for (const f of files) {
     const name = esc(f.path.split("/").pop() ?? f.path);
     if (f.lang === "css" || f.path.endsWith(".css")) {
-      out = out.replace(new RegExp(`<link[^>]*href=["'][^"']*${name}["'][^>]*>`, "gi"), () => `<style>\n${f.code}\n</style>`);
+      styles.push(f);
+      out = out.replace(new RegExp(`<link[^>]*href=["'][^"']*${name}["'][^>]*>`, "gi"), () => { linkedStyles++; return `<style>\n${f.code}\n</style>`; });
     } else if (/^(js|javascript|mjs)$/.test(f.lang) || f.path.endsWith(".js")) {
-      out = out.replace(new RegExp(`<script[^>]*src=["'][^"']*${name}["'][^>]*>\\s*</script>`, "gi"), () => `<script>\n${f.code.replace(/<\/script/gi, "<\\/script")}\n</script>`);
+      scripts.push(f);
+      out = out.replace(new RegExp(`<script[^>]*src=["'][^"']*${name}["'][^>]*>\\s*</script>`, "gi"), () => { linkedScripts++; return `<script>\n${safeJs(f.code)}\n</script>`; });
     }
+  }
+  // A page that forgot to link the project's styles or script still gets them, so the preview is never bare.
+  if (styles.length && !linkedStyles) {
+    const css = `<style>\n${styles.map((f) => f.code).join("\n")}\n</style>`;
+    out = /<\/head>/i.test(out) ? out.replace(/<\/head>/i, () => css + "</head>") : css + out;
+  }
+  if (scripts.length && !linkedScripts && !/<script[\s>]/i.test(out)) {
+    const js = `<script>\n${scripts.map((f) => safeJs(f.code)).join("\n")}\n</script>`;
+    out = /<\/body>/i.test(out) ? out.replace(/<\/body>/i, () => js + "</body>") : out + js;
   }
   // Links to the project's other pages are handed to the card, which switches page.
   const nav = `<script>document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a");if(!a)return;var h=a.getAttribute("href")||"";if(/^[\\w.\\/-]+\\.html?(#.*)?$/.test(h)){e.preventDefault();parent.postMessage({tataiNav:h.split("#")[0].replace(/^\\.?\\//,"")},"*");}});</script>`;
@@ -133,6 +181,188 @@ export function zip(files: { path: string; code: string }[]): Blob {
   return new Blob([...parts, ...central, new Uint8Array(end.buffer)] as BlobPart[], { type: "application/zip" });
 }
 
+// ── Design boards: several screens laid out side by side ────────────────────
+
+/** The screens of a design: HTML files inside a `screens/` folder, in the order they were written. */
+export function screensOf(files: ProjectFile[]): ProjectFile[] {
+  return files.filter((f) => /^screens\/.+\.html?$/i.test(f.path));
+}
+/** A project is a design board when it has at least two screens. */
+export const isDesign = (files: ProjectFile[]) => screensOf(files).length >= 2;
+
+/** The frame a screen is drawn in: a phone unless the screen says otherwise with <meta name="frame" content="1280x800">. */
+export function frameOf(code: string): { w: number; h: number } {
+  const m = code.match(/<meta[^>]*name=["']frame["'][^>]*content=["'](\d{3,4})\s*[x×]\s*(\d{3,4})["']/i);
+  const w = m ? Number(m[1]) : 390;
+  const h = m ? Number(m[2]) : 844;
+  return { w: Math.min(Math.max(w, 280), 1600), h: Math.min(Math.max(h, 400), 1400) };
+}
+const screenName = (f: ProjectFile) =>
+  (f.code.match(/<title>([^<]{1,60})<\/title>/i)?.[1] ?? (f.path.split("/").pop() ?? "").replace(/\.html?$/i, "").replace(/^\d+[-_. ]*/, "").replace(/[-_]+/g, " ")).trim() || "Screen";
+
+/** The board's title and note come from notes.md: a first "# Title" line, then a few plain lines. */
+export function notesOf(files: ProjectFile[]): { title: string; note: string } {
+  const raw = files.find((f) => /(^|\/)notes\.md$/i.test(f.path))?.code ?? "";
+  const lines = raw.split("\n");
+  const head = lines.findIndex((l) => /^#\s+/.test(l));
+  const title = head >= 0 ? lines[head].replace(/^#\s+/, "").trim() : "";
+  const note = lines
+    .filter((_, i) => i !== head)
+    .map((l) => l.replace(/^\s*[-*]\s+/, "• ").replace(/[*_`#]/g, "").trim())
+    .filter(Boolean)
+    .join("\n");
+  return { title, note };
+}
+
+const zooms = new Map<string, number>();
+const ZOOM_STEPS = [0.25, 0.33, 0.42, 0.5, 0.6, 0.75, 1];
+
+function saveFile(name: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * The canvas: every screen in its frame, in one row, with the designer's note
+ * beside them. Frames on the canvas are pictures; opening one makes it live.
+ */
+export function DesignBoard({ id, files, tall }: { id: string; files: ProjectFile[]; tall?: boolean }) {
+  const screens = screensOf(files);
+  const { title, note } = notesOf(files);
+  const zoomKey = id + (tall ? ":full" : "");
+  const [zoom, setZoomState] = useState(zooms.get(zoomKey) ?? (tall ? 0.6 : 0.42));
+  const [open, setOpen] = useState<number | null>(null);
+  const [fit, setFit] = useState(1);
+  const setZoom = (z: number) => { zooms.set(zoomKey, z); setZoomState(z); };
+  const step = (dir: 1 | -1) => {
+    const i = ZOOM_STEPS.findIndex((z) => z >= zoom - 0.001);
+    setZoom(ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, (i < 0 ? ZOOM_STEPS.length - 1 : i) + dir))]);
+  };
+
+  // Shared files (the design system) must be finished before a screen can be drawn with them.
+  const sharedReady = files.filter((f) => !/\.html?$/i.test(f.path) && !/\.md$/i.test(f.path)).every((f) => f.done);
+  const docs = useMemo(() => {
+    const out: Record<string, string> = {};
+    if (sharedReady) for (const s of screens) if (s.done) out[s.path] = bundle(files, s.path);
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [files, sharedReady]);
+
+  const shown = open !== null ? screens[open] : undefined;
+  const shownFrame = shown ? frameOf(shown.code) : null;
+
+  // The opened screen is scaled to fit the window, and the arrow keys move between screens.
+  useEffect(() => {
+    if (open === null || !shownFrame) return;
+    const measure = () => setFit(Math.min(1, (window.innerHeight - 120) / shownFrame.h, (window.innerWidth - 150) / shownFrame.w));
+    measure();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(null);
+      if (e.key === "ArrowRight") setOpen((i) => (i === null ? i : Math.min(screens.length - 1, i + 1)));
+      if (e.key === "ArrowLeft") setOpen((i) => (i === null ? i : Math.max(0, i - 1)));
+    };
+    window.addEventListener("resize", measure);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("resize", measure); window.removeEventListener("keydown", onKey); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, shownFrame?.w, shownFrame?.h, screens.length]);
+
+  const small = "flex items-center justify-center w-6 h-6 rounded-md text-neutral-400 dark:text-white/40 hover:bg-neutral-200 dark:hover:bg-white/[0.1] hover:text-neutral-700 dark:hover:text-white transition-colors";
+  const fileName = (f: ProjectFile) => (f.path.split("/").pop() ?? "screen.html");
+
+  return (
+    <div className={`relative ${tall ? "flex-1 min-h-0" : "h-[560px] max-h-[75vh]"} bg-[#f1f0ed] dark:bg-[#17171a]`}>
+      <div
+        className="h-full overflow-auto"
+        style={{ backgroundImage: "radial-gradient(rgba(125,125,125,0.22) 1px, transparent 1px)", backgroundSize: "18px 18px" }}
+        onWheel={(e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); step(e.deltaY < 0 ? 1 : -1); } }}
+      >
+        <div className="w-max min-w-full px-8 pt-7 pb-16">
+          {title && <h3 className="mb-5 text-[19px] font-bold tracking-tight text-neutral-900 dark:text-white">{title}</h3>}
+          <div className="flex items-start gap-7">
+            {screens.map((s, i) => {
+              const { w, h } = frameOf(s.code);
+              const doc = docs[s.path];
+              return (
+                <figure key={s.path} className="shrink-0" style={{ width: Math.max(w * zoom, 120) }}>
+                  <figcaption className="mb-2 flex items-center gap-1 text-[12.5px] text-neutral-500 dark:text-white/50">
+                    <span className="truncate mr-auto">{i + 1} · {screenName(s)}</span>
+                    {doc && <button onClick={() => setOpen(i)} className={small} title="Open this screen"><Maximize2 className="w-3.5 h-3.5" /></button>}
+                    {doc && <button onClick={() => saveFile(fileName(s), doc, "text/html")} className={small} title="Download this screen"><Download className="w-3.5 h-3.5" /></button>}
+                  </figcaption>
+                  <div
+                    className="relative overflow-hidden bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06),0_10px_28px_rgba(0,0,0,0.10)] ring-1 ring-black/[0.06]"
+                    style={{ width: w * zoom, height: h * zoom, borderRadius: (w <= 520 ? 30 : 12) * zoom }}
+                  >
+                    {doc ? (
+                      <>
+                        <iframe
+                          srcDoc={doc}
+                          title={screenName(s)}
+                          sandbox="allow-scripts"
+                          tabIndex={-1}
+                          scrolling="no"
+                          className="block border-0 bg-white pointer-events-none"
+                          style={{ width: w, height: h, transform: `scale(${zoom})`, transformOrigin: "0 0" }}
+                        />
+                        <button onClick={() => setOpen(i)} className="absolute inset-0 cursor-zoom-in focus-visible:ring-2 focus-visible:ring-brand-500" aria-label={`Open ${screenName(s)}`} />
+                      </>
+                    ) : (
+                      <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-[12px] text-neutral-400" role="status">
+                        <Loader2 className="w-4 h-4 animate-spin" /> Designing…
+                      </span>
+                    )}
+                  </div>
+                </figure>
+              );
+            })}
+            {note && (
+              <aside className="shrink-0 w-[210px] mt-7 rounded-md bg-[#dbe7fb] dark:bg-[#26344d] px-3.5 py-3 text-[12px] leading-[1.55] text-[#27406b] dark:text-[#c5d6f5] whitespace-pre-line shadow-sm">
+                {note}
+              </aside>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="absolute bottom-3 right-3 flex items-center gap-0.5 rounded-lg bg-white dark:bg-ink-850 px-1 py-1 shadow-md ring-1 ring-black/[0.06] dark:ring-white/[0.08]">
+        <button onClick={() => step(-1)} className={small} title="Zoom out" disabled={zoom <= ZOOM_STEPS[0]}><Minus className="w-3.5 h-3.5" /></button>
+        <span className="w-10 text-center text-[12px] tabular-nums text-neutral-600 dark:text-white/70">{Math.round(zoom * 100)}%</span>
+        <button onClick={() => step(1)} className={small} title="Zoom in" disabled={zoom >= 1}><Plus className="w-3.5 h-3.5" /></button>
+      </div>
+
+      {shown && shownFrame && (
+        <div className="fixed inset-0 z-[60] flex flex-col bg-neutral-900/85 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={screenName(shown)}>
+          <div className="flex items-center gap-3 px-4 py-2.5 text-white">
+            <span className="text-sm font-semibold truncate">{(open ?? 0) + 1} · {screenName(shown)}</span>
+            <span className="text-xs text-white/50 shrink-0">{shownFrame.w} × {shownFrame.h}</span>
+            <button onClick={() => saveFile(fileName(shown), docs[shown.path] ?? "", "text/html")} className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-white/80 hover:bg-white/10"><Download className="w-4 h-4" /> Download</button>
+            <button onClick={() => setOpen(null)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-white/80 hover:bg-white/10"><X className="w-4 h-4" /> Close</button>
+          </div>
+          <div className="flex-1 min-h-0 flex items-center justify-center gap-4 px-4 pb-6" onClick={(e) => { if (e.target === e.currentTarget) setOpen(null); }}>
+            <button onClick={() => setOpen(Math.max(0, (open ?? 0) - 1))} disabled={open === 0} className="p-2 rounded-full text-white/80 hover:bg-white/10 disabled:opacity-25" aria-label="Previous screen"><ChevronLeft className="w-6 h-6" /></button>
+            <div className="overflow-hidden bg-white shadow-2xl" style={{ width: shownFrame.w * fit, height: shownFrame.h * fit, borderRadius: (shownFrame.w <= 520 ? 30 : 12) * fit }}>
+              <iframe
+                key={shown.path}
+                srcDoc={docs[shown.path] ?? ""}
+                title={screenName(shown)}
+                sandbox="allow-scripts allow-forms"
+                className="block border-0 bg-white"
+                style={{ width: shownFrame.w, height: shownFrame.h, transform: `scale(${fit})`, transformOrigin: "0 0" }}
+              />
+            </div>
+            <button onClick={() => setOpen(Math.min(screens.length - 1, (open ?? 0) + 1))} disabled={open === screens.length - 1} className="p-2 rounded-full text-white/80 hover:bg-white/10 disabled:opacity-25" aria-label="Next screen"><ChevronRight className="w-6 h-6" /></button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── The card ────────────────────────────────────────────────────────────────
 
 const views = new Map<string, { view: "preview" | "files"; file: string }>();
@@ -150,6 +380,7 @@ export function ProjectArtifact({ id }: { id: string }) {
   const pages = files.filter((f) => /\.html?$/.test(f.path));
   const entry = pages.find((f) => /(^|\/)index\.html?$/.test(f.path))?.path ?? pages[0]?.path ?? "";
   const complete = files.length > 0 && files.every((f) => f.done);
+  const design = isDesign(files);
   const saved = views.get(id);
   const [view, setViewState] = useState<"preview" | "files">(saved?.view ?? "preview");
   const [file, setFileState] = useState(saved?.file ?? files[0]?.path ?? "");
@@ -161,7 +392,7 @@ export function ProjectArtifact({ id }: { id: string }) {
 
   const setView = (v: "preview" | "files") => { views.set(id, { view: v, file }); setViewState(v); };
   const setFile = (f: string) => { views.set(id, { view, file: f }); setFileState(f); };
-  const title = (files.find((f) => f.path === entry)?.code.match(/<title>([^<]{1,80})<\/title>/i)?.[1] ?? "Project").trim();
+  const title = ((design && notesOf(files).title) || (files.find((f) => f.path === entry)?.code.match(/<title>([^<]{1,80})<\/title>/i)?.[1] ?? "Project")).trim();
   const current = files.find((f) => f.path === file) ?? files[0];
   const doc = useMemo(() => (complete && entry ? bundle(files, files.some((f) => f.path === page) ? page : entry) : ""), [complete, entry, files, page]);
 
@@ -213,25 +444,28 @@ export function ProjectArtifact({ id }: { id: string }) {
       <div className="my-4 rounded-xl overflow-hidden border border-neutral-200 dark:border-white/[0.08] whitespace-normal text-left" style={PLAIN_TEXT}>
         <div className="flex items-center gap-2 bg-neutral-100 dark:bg-ink-850 px-3 py-2 border-b border-neutral-200 dark:border-white/[0.08]">
           <span className="text-[13px] font-semibold text-neutral-800 dark:text-white/90 truncate">{title}</span>
-          <span className="text-[11.5px] text-neutral-400 dark:text-white/35 shrink-0">{files.length} files</span>
-          {complete ? (
+          <span className="text-[11.5px] text-neutral-400 dark:text-white/35 shrink-0">{design ? `${screensOf(files).length} screens` : `${files.length} files`}</span>
+          {complete || design ? (
             <div className="ml-1 inline-flex p-0.5 rounded-lg bg-neutral-200/70 dark:bg-white/[0.06]" role="tablist" aria-label="View">
-              <button role="tab" aria-selected={view === "preview"} onClick={() => setView("preview")} className={tab(view === "preview")}><Eye className="w-3.5 h-3.5" /> Preview</button>
+              <button role="tab" aria-selected={view === "preview"} onClick={() => setView("preview")} className={tab(view === "preview")}>{design ? <LayoutGrid className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} {design ? "Canvas" : "Preview"}</button>
               <button role="tab" aria-selected={view === "files"} onClick={() => setView("files")} className={tab(view === "files")}><Code2 className="w-3.5 h-3.5" /> Files</button>
             </div>
-          ) : (
+          ) : null}
+          {!complete && (
             <span className="ml-1 flex items-center gap-1.5 text-xs text-neutral-500 dark:text-white/50 truncate" role="status">
-              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> Writing {writing?.path ?? "files"}
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> {design ? "Designing" : "Writing"} {writing?.path.split("/").pop() ?? "files"}
             </span>
           )}
           <div className="ml-auto flex items-center gap-0.5 shrink-0">
-            {complete && entry && <button onClick={() => setFull(true)} className={action} title="Full screen"><Maximize2 className="w-3.5 h-3.5" /></button>}
-            {complete && entry && <button onClick={openTab} className={action} title="Open in a new tab"><ExternalLink className="w-3.5 h-3.5" /></button>}
+            {(complete || design) && entry && <button onClick={() => setFull(true)} className={action} title="Full screen"><Maximize2 className="w-3.5 h-3.5" /></button>}
+            {complete && entry && !design && <button onClick={openTab} className={action} title="Open in a new tab"><ExternalLink className="w-3.5 h-3.5" /></button>}
             <button onClick={downloadZip} className={action} title="Download all files as a ZIP"><Download className="w-3.5 h-3.5" /> ZIP</button>
           </div>
         </div>
 
-        {complete && view === "preview" && entry ? (
+        {design && view === "preview" ? (
+          <DesignBoard id={id} files={files} />
+        ) : complete && view === "preview" && entry ? (
           <iframe ref={frame} srcDoc={doc} title={title} sandbox="allow-scripts allow-forms allow-modals" className="block w-full h-[540px] border-0 bg-white" />
         ) : (
           <div className="flex h-[540px] max-h-[70vh] bg-neutral-50 dark:bg-ink-850">
@@ -277,7 +511,11 @@ export function ProjectArtifact({ id }: { id: string }) {
               <X className="w-4 h-4" /> Close
             </button>
           </div>
-          <iframe ref={fullFrame} srcDoc={doc} title={title} sandbox="allow-scripts allow-forms allow-modals" className="flex-1 w-full border-0 bg-white" />
+          {design ? (
+            <DesignBoard id={id} files={files} tall />
+          ) : (
+            <iframe ref={fullFrame} srcDoc={doc} title={title} sandbox="allow-scripts allow-forms allow-modals" className="flex-1 w-full border-0 bg-white" />
+          )}
         </div>
       )}
     </>

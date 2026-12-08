@@ -24,12 +24,13 @@ const nextConfig: NextConfig = {
           { key: "Server", value: "tatai" },
           // Security headers
           { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
+          // SAMEORIGIN, not DENY: sign-in uses a hidden frame from this same site (/__/auth/iframe).
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
           // Camera and microphone are used by voice and video calls; nothing else is needed.
           { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(), payment=(self \"https://www.paypal.com\"), usb=(), bluetooth=()" },
-          { key: "Content-Security-Policy", value: "object-src 'none'; base-uri 'self'; frame-ancestors 'none'" },
+          { key: "Content-Security-Policy", value: "object-src 'none'; base-uri 'self'; frame-ancestors 'self'" },
         ],
       },
       {

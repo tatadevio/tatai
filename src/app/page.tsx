@@ -13,7 +13,7 @@ import {
   ThumbsUp, ThumbsDown, RefreshCw, Share2,
   MoreHorizontal, Pin, Pencil, Trash2, Link,
   FolderPlus, Folder, ChevronRight, Download, ArrowUp } from "lucide-react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { TataILogo } from "@/components/Logo";
 import { CodeBlock } from "@/components/CodeBlock";
@@ -184,10 +184,8 @@ const MessageContent = memo(MessageContentImpl);
 function MessageContentImpl({ content, onAnswer }: { content: string; onAnswer?: (text: string) => void }) {
   // Named file blocks (```css styles.css) become one project card.
   const text = useMemo(() => extractProject(content), [content]);
-  return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      components={{
+  // Built once per reply, so cards (previews, design canvases) keep their state while the reply streams in.
+  const components = useMemo<Components>(() => ({
         p: ({ children }) => <p className="mb-3 last:mb-0 leading-[1.72]">{children}</p>,
         h1: ({ children }) => <h1 className="text-[20px] font-bold mb-3 mt-5 first:mt-0 tracking-tight">{children}</h1>,
         h2: ({ children }) => <h2 className="text-[17px] font-bold mb-2.5 mt-5 first:mt-0 tracking-tight">{children}</h2>,
@@ -234,8 +232,9 @@ function MessageContentImpl({ content, onAnswer }: { content: string; onAnswer?:
             </div>
           );
         },
-      }}
-    >
+  }), [onAnswer]);
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
       {text}
     </ReactMarkdown>
   );
