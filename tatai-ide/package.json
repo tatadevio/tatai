@@ -1,6 +1,6 @@
 {
   "name": "tatai-code-ide",
-  "version": "1.0.8",
+  "version": "1.1.0",
   "description": "tatAI Code IDE — AI-first coding workspace",
   "main": "electron/main.js",
   "author": "tatadev LLC",
@@ -10,6 +10,7 @@
     "ui:dev": "vite --config ui/vite.config.ts",
     "ui:build": "vite build --config ui/vite.config.ts",
     "start": "npm run ui:build && electron .",
+    "predev": "node scripts/dev-brand.js",
     "dev": "concurrently -k \"npm:ui:dev\" \"wait-on http://127.0.0.1:5173 && TATAI_IDE_URL=http://127.0.0.1:5173 electron .\"",
     "pack": "npm run ui:build && electron-builder --mac --dir",
     "dist": "npm run ui:build && electron-builder --mac --universal",

@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { getCaller, tooLarge } from "@/lib/guard";
+import { getCaller, rateLimit, tooLarge } from "@/lib/guard";
 
 export const maxDuration = 60;
 
@@ -9,7 +9,14 @@ const ALLOWED_MODELS: Record<string, string> = {
   "o4-mini": "o4-mini",
 };
 
+/** The IDE stops a task at 28 steps; leave a little room. */
+const MAX_STEPS_PER_RUN = 40;
+/** Ceiling on model steps per user per hour, whatever the number of tasks. */
+const STEPS_PER_HOUR = { free: 150, pro: 1500 };
+
 type Body = {
+  /** Random id the IDE generates once per task; all steps of the task carry it. */
+  runId?: string;
   messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
   model?: string;
   tools?: OpenAI.Chat.Completions.ChatCompletionTool[];
@@ -35,18 +42,43 @@ export async function POST(req: Request) {
   if (!caller || caller === "invalid") {
     return Response.json({ error: "login_required", code: "login_required" }, { status: 401 });
   }
+  // A task is many model steps. It costs ONE message: the first step of a run is
+  // counted, later steps of the same run are not. A run is capped so one message
+  // cannot buy endless steps, and total steps per hour are capped per user.
+  const runId = typeof body.runId === "string" && /^[\w-]{8,64}$/.test(body.runId) ? body.runId : null;
   let plan: "free" | "pro";
   try {
-    const { upsertUser, incrementMessageCount } = await import("@/lib/db");
-    await upsertUser(caller.uid, caller.email, caller.name || caller.email);
-    const usage = await incrementMessageCount(caller.uid);
-    if (!usage.allowed) {
-      return Response.json(
-        { error: "upgrade_required", code: "free_limit_reached", resetAt: usage.resetAt },
-        { status: 429 }
-      );
+    const { upsertUser, incrementMessageCount, getUser } = await import("@/lib/db");
+    const { getRedis } = await import("@/lib/redis");
+    const redis = getRedis();
+
+    let stepNo = 1;
+    if (runId && redis) {
+      const runKey = `agentrun:${caller.uid}:${runId}`;
+      stepNo = await redis.incr(runKey);
+      if (stepNo === 1) await redis.expire(runKey, 2 * 60 * 60);
     }
-    plan = usage.plan;
+
+    if (stepNo === 1) {
+      await upsertUser(caller.uid, caller.email, caller.name || caller.email);
+      const usage = await incrementMessageCount(caller.uid);
+      if (!usage.allowed) {
+        return Response.json(
+          { error: "upgrade_required", code: "free_limit_reached", resetAt: usage.resetAt },
+          { status: 429 }
+        );
+      }
+      plan = usage.plan;
+    } else {
+      if (stepNo > MAX_STEPS_PER_RUN) {
+        return Response.json({ error: "run_too_long", code: "run_too_long" }, { status: 429 });
+      }
+      plan = (await getUser(caller.uid))?.plan === "pro" ? "pro" : "free";
+    }
+
+    if (!(await rateLimit(`agentsteps:${caller.uid}`, STEPS_PER_HOUR[plan], 3600))) {
+      return Response.json({ error: "rate_limited", code: "rate_limited" }, { status: 429 });
+    }
   } catch (e) {
     console.error("agent usage check failed", e);
     return Response.json({ error: "service_unavailable" }, { status: 503 });

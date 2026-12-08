@@ -10,7 +10,7 @@ import {
 import { TataILogo } from "@/components/Logo";
 import { LiveDemo } from "./LiveDemo";
 
-const APP_VERSION = "1.0.8";
+const APP_VERSION = "1.1.0";
 const MAC_DOWNLOAD = `/downloads/tatAI-Code-IDE-mac.zip?v=${APP_VERSION}`;
 
 const MODELS = [

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="body" x1="100" y1="100" x2="924" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6B4EFF"/>
+      <stop offset="1" stop-color="#A95CFF"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="262" y1="512" x2="762" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E2D4FF"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS icon grid: 824px body centred on a 1024px canvas -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#body)"/>
+  <path d="M512 512 C466 368 250 362 250 512 C250 662 466 656 512 512 C558 368 774 362 774 512 C774 662 558 656 512 512 Z"
+        fill="none" stroke="url(#mark)" stroke-width="62" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

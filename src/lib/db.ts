@@ -158,6 +158,16 @@ export async function incrementMessageCount(clerkId: string): Promise<{ allowed:
   return { allowed: true, remaining: FREE_LIMIT - count, plan: "free" };
 }
 
+/** Messages used in the current free window, and when the window resets. Read-only. */
+export async function getUsage(clerkId: string): Promise<{ used: number; limit: number; resetAt: number | null }> {
+  const redis = getRedis();
+  if (!redis) return { used: 0, limit: FREE_LIMIT, resetAt: null };
+  const key = windowKey(clerkId);
+  const [count, ttl] = await Promise.all([redis.get<number>(key), redis.pttl(key)]);
+  const used = Math.min(Number(count ?? 0), FREE_LIMIT);
+  return { used, limit: FREE_LIMIT, resetAt: used > 0 && ttl > 0 ? Date.now() + ttl : null };
+}
+
 /**
  * Reserve a PayPal order / subscription id for one user so the same payment
  * cannot unlock Pro on a second account. Returns false if someone else owns it.

@@ -2,8 +2,8 @@ const fs = require("fs/promises");
 const fssync = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
-const { resolveInRoot, isSecretPath, blockedReason, isAutoApproved } = require("./safety");
-const { isCancelled, setRunningKill, requestCommandApproval } = require("./control");
+const { resolveInRoot, isSecretPath, blockedReason, isAutoApproved, isAutoStart } = require("./safety");
+const { isCancelled, setRunningKill, requestCommandApproval, startProcess, getProcess } = require("./control");
 const { commandShell } = require("../platform-shell");
 
 const SKIP = new Set([
@@ -291,6 +291,73 @@ async function run_command({ root, command, timeoutMs = 120000, trusted = false 
   };
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Terminal output as plain text for the model: no colour codes, last part only. */
+function plainTail(text, max = 6000) {
+  const clean = String(text || "")
+    .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "")
+    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, "")
+    .replace(/\r(?!\n)/g, "\n");
+  return clean.length > max ? "…" + clean.slice(-max) : clean;
+}
+
+/**
+ * Start a command that keeps running (dev server, watcher) in a terminal tab the
+ * user can see. Returns after a few seconds with what it printed so far; the
+ * process keeps running. run_command would wait for it to exit and time out.
+ */
+async function start_process({ root, command, waitSeconds = 6 }) {
+  if (typeof command !== "string" || !command.trim()) throw new Error("missing_command");
+  const why = blockedReason(command);
+  if (why) return { error: "command_blocked", reason: why };
+  if (!isAutoStart(command) && !isAutoApproved(command)) {
+    const approved = await requestCommandApproval(command);
+    if (!approved) {
+      logTool("start_process", { command }, false, "denied by user");
+      return { error: "command_denied", hint: "The user did not approve this command. Do not retry it." };
+    }
+  }
+  if (isCancelled()) return { error: "cancelled" };
+  const proc = startProcess(command, resolveInRoot(root, "."));
+  if (!proc) return { error: "not_available", hint: "Long-running processes are not available here. Tell the user the command to run in the terminal." };
+
+  // Give it a moment to print its address or its error.
+  const until = Date.now() + Math.min(Math.max(Number(waitSeconds) || 6, 2), 20) * 1000;
+  while (Date.now() < until && proc.running() && !isCancelled()) await sleep(250);
+  logTool("start_process", { command }, true, proc.running() ? "running" : `exited ${proc.exitCode()}`);
+  return {
+    processId: proc.id,
+    running: proc.running(),
+    ...(proc.running() ? {} : { exitCode: proc.exitCode() }),
+    output: plainTail(proc.output()),
+    hint: proc.running()
+      ? "Still running in a terminal tab. Look for the local address in the output and tell the user. Use read_process to see more."
+      : "The process has already exited. Read the output to see why.",
+  };
+}
+
+async function read_process({ processId, waitSeconds = 0 }) {
+  const proc = getProcess(processId);
+  if (!proc) return { error: "process_not_found" };
+  const until = Date.now() + Math.min(Math.max(Number(waitSeconds) || 0, 0), 20) * 1000;
+  while (Date.now() < until && proc.running() && !isCancelled()) await sleep(250);
+  return {
+    processId: proc.id,
+    running: proc.running(),
+    ...(proc.running() ? {} : { exitCode: proc.exitCode() }),
+    output: plainTail(proc.output()),
+  };
+}
+
+async function stop_process({ processId }) {
+  const proc = getProcess(processId);
+  if (!proc) return { error: "process_not_found" };
+  proc.stop();
+  logTool("stop_process", { processId }, true, "stopped");
+  return { ok: true, processId: proc.id };
+}
+
 async function run_tests({ root }) {
   const cwd = resolveInRoot(root, ".");
   const has = (f) => fssync.existsSync(path.join(cwd, f));
@@ -329,6 +396,9 @@ const HANDLERS = {
   edit_file,
   delete_file,
   run_command,
+  start_process,
+  read_process,
+  stop_process,
   run_tests,
   git_status,
   git_diff,
@@ -357,6 +427,9 @@ const TOOL_DEFINITIONS = [
   { type: "function", function: { name: "apply_patch", description: "Replace the ENTIRE content of a file. Use only for small files or full rewrites; use edit_file to change part of a file", parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] } } },
   { type: "function", function: { name: "delete_file", description: "Delete a file in the project", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } } },
   { type: "function", function: { name: "run_command", description: "Run a shell command in the project root. Plain test/build/lint and read-only git commands run immediately; any other command is shown to the user for approval first, so keep commands short and explain-able. Never use it to read secret files or anything outside the project.", parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] } } },
+  { type: "function", function: { name: "start_process", description: "Start a command that keeps running, such as a dev server (npm run dev, npm start, python -m http.server). It opens in a terminal tab the user can see and keeps running after this call returns with its first output. Use this, not run_command, to run or start the project.", parameters: { type: "object", properties: { command: { type: "string" }, waitSeconds: { type: "number", description: "Seconds to wait for first output (2-20, default 6)" } }, required: ["command"] } } },
+  { type: "function", function: { name: "read_process", description: "Read the latest output of a process started with start_process, and whether it is still running.", parameters: { type: "object", properties: { processId: { type: "number" }, waitSeconds: { type: "number" } }, required: ["processId"] } } },
+  { type: "function", function: { name: "stop_process", description: "Stop a process started with start_process.", parameters: { type: "object", properties: { processId: { type: "number" } }, required: ["processId"] } } },
   { type: "function", function: { name: "run_tests", description: "Detect and run project tests (npm test / pytest / cargo test)", parameters: { type: "object", properties: {} } } },
   { type: "function", function: { name: "git_status", description: "Show git status", parameters: { type: "object", properties: {} } } },
   { type: "function", function: { name: "git_diff", description: "Show git diff", parameters: { type: "object", properties: {} } } },

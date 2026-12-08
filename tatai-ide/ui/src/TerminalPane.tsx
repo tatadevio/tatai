@@ -6,20 +6,23 @@ import { getDesktop } from "./bridge";
 
 type Props = {
   cwd: string | null;
-  visible: boolean;
-  onClose: () => void;
+  /** This tab is the one on screen. Hidden tabs stay mounted so they keep their output. */
+  active: boolean;
   sessionId: number | null;
   onSessionId: (id: number | null) => void;
   autoStart?: boolean;
+  /** The session was already running before this tab opened: show what it printed so far. */
+  showBacklog?: boolean;
 };
 
+/** One terminal tab: an xterm bound to one shell session. The tab strip lives in the app. */
 export function TerminalPane({
   cwd,
-  visible,
-  onClose,
+  active,
   sessionId,
   onSessionId,
   autoStart = true,
+  showBacklog = false,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -32,18 +35,18 @@ export function TerminalPane({
   }, [sessionId]);
 
   useEffect(() => {
-    if (!visible || !hostRef.current) return;
+    if (!hostRef.current) return;
 
     const term = new Terminal({
       cursorBlink: true,
       fontSize: 13,
       fontFamily: 'Menlo, Monaco, "SF Mono", Consolas, "Courier New", monospace',
       theme: {
-        background: "#0a0e14",
-        foreground: "#d6deeb",
-        cursor: "#7dd3fc",
-        selectionBackground: "rgba(59,130,246,0.35)",
-        black: "#0a0e14",
+        background: "#121215",
+        foreground: "#e2e2ea",
+        cursor: "#b8a6ff",
+        selectionBackground: "rgba(124,92,255,0.35)",
+        black: "#121215",
         red: "#f87171",
         green: "#4ade80",
         yellow: "#fbbf24",
@@ -67,14 +70,16 @@ export function TerminalPane({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(hostRef.current);
-    fit.fit();
-    term.focus();
+    try { fit.fit(); } catch { /* hidden tab: sized when shown */ }
     termRef.current = term;
     fitRef.current = fit;
 
     const desktop = getDesktop();
+    // For a session that was already running, live output is held back until the
+    // earlier output has been written, so nothing shows twice or out of order.
+    let waitingForBacklog = showBacklog && idRef.current != null;
     const offData = desktop.onTermData?.(({ id, data }) => {
-      if (id === idRef.current) term.write(data);
+      if (id === idRef.current && !waitingForBacklog) term.write(data);
     });
     const offExit = desktop.onTermExit?.(({ id, code }) => {
       if (id !== idRef.current) return;
@@ -115,6 +120,12 @@ export function TerminalPane({
     }
 
     void start();
+    if (waitingForBacklog && idRef.current != null) {
+      const done = () => { waitingForBacklog = false; };
+      const pending = desktop.termBacklog?.({ id: idRef.current });
+      if (pending) pending.then((r) => { if (r?.data) term.write(r.data); }).finally(done);
+      else done();
+    }
 
     const ro = new ResizeObserver(() => {
       try {
@@ -137,54 +148,22 @@ export function TerminalPane({
       fitRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  }, []);
 
-  // Attach new session output when session changes from parent (Run)
+  // Coming on screen: size to the panel and take the keyboard.
   useEffect(() => {
-    if (!visible) return;
-    const term = termRef.current;
-    if (!term || sessionId == null) return;
-    // session already wired via onTermData filter on idRef
-  }, [sessionId, visible]);
+    if (!active) return;
+    const t = window.setTimeout(() => {
+      try {
+        fitRef.current?.fit();
+        const term = termRef.current;
+        const id = idRef.current;
+        if (term && id != null) void getDesktop().termResize?.({ id, cols: term.cols, rows: term.rows });
+        term?.focus();
+      } catch { /* */ }
+    }, 30);
+    return () => window.clearTimeout(t);
+  }, [active]);
 
-  if (!visible) return null;
-
-  return (
-    <div className="panel-term">
-      <div className="panel-tabs">
-        <button type="button" className="panel-tab active">Terminal</button>
-        <div className="grow" />
-        <button
-          type="button"
-          className="panel-icon-btn"
-          title="New terminal"
-          onClick={() => {
-            const id = idRef.current;
-            if (id != null) void getDesktop().termKill({ id });
-            onSessionId(null);
-            idRef.current = null;
-            // remount by toggling — parent can key remount; here just restart
-            const term = termRef.current;
-            const fit = fitRef.current;
-            if (!term || !fit) return;
-            term.clear();
-            startingRef.current = false;
-            fit.fit();
-            void getDesktop()
-              .startShell({ cwd: cwd ?? undefined } as { cwd?: string })
-              .then((result) => {
-                if (result.ok && result.id != null) {
-                  idRef.current = result.id;
-                  onSessionId(result.id);
-                }
-              });
-          }}
-        >
-          +
-        </button>
-        <button type="button" className="panel-icon-btn" title="Close" onClick={onClose}>×</button>
-      </div>
-      <div className="xterm-host" ref={hostRef} />
-    </div>
-  );
+  return <div className="xterm-host" ref={hostRef} style={active ? undefined : { display: "none" }} />;
 }

@@ -116,14 +116,20 @@ export type TataIIdeBridge = {
     model?: string;
     provider?: "openai" | "tatai-max" | "tatai-brain" | "ollama" | "local";
     images?: { data: string; mimeType: string; name?: string }[];
+    /** Earlier turns of this chat, so follow-up messages have context. */
+    history?: { role: "user" | "assistant"; content: string }[];
   }) => Promise<{
     ok: boolean;
     summary?: string;
     error?: string;
     message?: string;
+    /** When the free allowance comes back (ms since epoch), on a limit error. */
+    resetAt?: number;
     log?: unknown[];
     edits?: PendingEdit[];
   }>;
+  /** Plan and usage of the signed-in user, fetched by the app from the agent's server. */
+  userProfile?: (payload: { token: string; email?: string; name?: string }) => Promise<{ ok: boolean; profile?: unknown; error?: string }>;
   agentToolLog: () => Promise<{ log: unknown[] }>;
   agentCancel: () => Promise<{ ok: boolean }>;
   /** Inline code completion: text around the caret in, text to insert out. */
@@ -212,6 +218,10 @@ export type TataIIdeBridge = {
     path?: string;
   }) => void) => () => void;
   onAgentApproval?: (cb: (data: { id: string; command: string }) => void) => () => void;
+  /** The agent started a long-running command; show its session in a terminal tab. */
+  onAgentTerminal?: (cb: (data: { id: number; title: string }) => void) => () => void;
+  /** Output a session produced before its tab existed. */
+  termBacklog?: (payload: { id: number }) => Promise<{ data: string }>;
   onOllamaPullProgress?: (cb: (data: {
     model?: string;
     status?: string;

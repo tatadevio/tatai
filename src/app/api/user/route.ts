@@ -1,12 +1,22 @@
-import { getUser, upsertUser } from "@/lib/db";
+import { getUsage, getUser, upsertUser, type UserRecord } from "@/lib/db";
 import { getCaller } from "@/lib/guard";
 
 export async function GET(req: Request) {
   const caller = await getCaller(req);
   if (!caller || caller === "invalid") return new Response("Unauthorized", { status: 401 });
 
-  const user = await getUser(caller.uid);
-  return Response.json(user);
+  return Response.json(await withLiveUsage(await getUser(caller.uid)));
+}
+
+/**
+ * The stored `messages_today` is only a snapshot from the last message, so it
+ * stays high after the window has reset. Send the live count and reset time.
+ */
+async function withLiveUsage(user: UserRecord | null) {
+  if (!user) return user;
+  if (user.plan === "pro") return { ...user, messages_today: 0, messages_limit: null, resets_at: null };
+  const usage = await getUsage(user.id);
+  return { ...user, messages_today: usage.used, messages_limit: usage.limit, resets_at: usage.resetAt };
 }
 
 function detectPlatform(req: Request): "android" | "ios" | "web" {
@@ -25,6 +35,5 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const name = caller.name || (typeof body?.name === "string" ? body.name.trim().slice(0, 120) : "");
   await upsertUser(caller.uid, caller.email, name, detectPlatform(req));
-  const user = await getUser(caller.uid);
-  return Response.json(user);
+  return Response.json(await withLiveUsage(await getUser(caller.uid)));
 }

@@ -121,6 +121,24 @@ function isAutoApproved(command) {
   return AUTO_OK.some((re) => re.test(cmd));
 }
 
+// Starting the project itself: the usual dev/start scripts.
+const AUTO_START = [
+  /^(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview)$/,
+  /^npx\s+(vite|next\s+dev|serve|http-server)(\s+[\w./-]+)?(\s+(-p|--port)\s+\d{2,5})?$/,
+  /^python3?\s+-m\s+http\.server(\s+\d{2,5})?$/,
+  /^python3?\s+manage\.py\s+runserver(\s+\d{2,5})?$/,
+  /^(cargo|go)\s+run$/,
+];
+
+/** A plain "start the project" command, safe to launch without asking. */
+function isAutoStart(command) {
+  const cmd = String(command || "").trim();
+  if (!cmd || cmd.length > 200 || /[;&|<>`$\\\n\r(){}*?!~'"]/.test(cmd)) return false;
+  const words = cmd.split(/\s+/);
+  if (words.some((w) => w.startsWith("/") || w.split("/").includes("..") || isSecretPath(w))) return false;
+  return AUTO_START.some((re) => re.test(cmd));
+}
+
 /** Kept for older callers: throws on never-allowed commands. */
 function assertSafeCommand(cmd) {
   const why = blockedReason(cmd);
@@ -133,4 +151,5 @@ module.exports = {
   assertSafeCommand,
   blockedReason,
   isAutoApproved,
+  isAutoStart,
 };

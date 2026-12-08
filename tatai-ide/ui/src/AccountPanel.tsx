@@ -7,6 +7,8 @@ export type UserProfile = {
   messages_today?: number;
   messages_total?: number;
   last_reset?: string;
+  /** When the current free window ends (ms since epoch), from the server. */
+  resets_at?: number | null;
   email?: string;
   name?: string;
 };
@@ -176,7 +178,7 @@ export function AccountPanel({
                 ) : (
                   <>
                     <strong>{used} / {FREE_LIMIT}</strong>
-                    <span>Messages in current window</span>
+                    <span>Tasks used in this 5-hour window. One task is one message to the agent, however many steps it takes.</span>
                   </>
                 )}
               </div>

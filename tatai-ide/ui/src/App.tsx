@@ -57,6 +57,32 @@ const firebaseApp = initializeApp({
 });
 const auth = getAuth(firebaseApp);
 
+/** Plain-language text for the error codes the agent and server return. */
+function agentErrorText(code?: string): string {
+  switch (code) {
+    case "login_required":
+    case "auth_failed":
+    case "unauthorized":
+      return "Your sign-in could not be confirmed. Sign in again to use tatAI Brain.";
+    case "service_unavailable":
+      return "The tatAI server is having trouble right now. Try again in a moment.";
+    case "model_error":
+    case "empty_model_response":
+      return "The model did not answer. Try again.";
+    case "rate_limited":
+      return "Too many requests. Wait a minute, then try again.";
+    case "network_error":
+      return "Could not reach the tatAI server. Check your internet connection.";
+    case "max_steps_reached":
+      return "Stopped after many steps without finishing. Send “continue” to keep going.";
+    case "invalid_messages":
+    case "payload_too_large":
+      return "This conversation has grown too large. Start a new chat and describe what is left.";
+    default:
+      return code ? code.replace(/_/g, " ") : "";
+  }
+}
+
 const MODELS = [
   { id: "gpt-4o-mini", label: "Flash", pro: false },
   { id: "gpt-4o", label: "Nova", pro: false },
@@ -182,8 +208,63 @@ export function App() {
   const [sshPort, setSshPort] = useState("22");
   const [chatOpen, setChatOpen] = useState(true);
   const [termOpen, setTermOpen] = useState(true);
-  const [termId, setTermId] = useState<number | null>(null);
-  const [termKey, setTermKey] = useState(0);
+  // Terminal tabs. Each tab is its own shell; `termId` is the session of the tab on screen.
+  const [termTabs, setTermTabs] = useState<{ key: number; n: number; id: number | null; title?: string; adopted?: boolean }[]>([{ key: 0, n: 1, id: null }]);
+  const [activeTermKey, setActiveTermKey] = useState(0);
+  const termSeqRef = useRef(1);
+  const activeTermKeyRef = useRef(0);
+  activeTermKeyRef.current = activeTermKey;
+  const termId = termTabs.find((t) => t.key === activeTermKey)?.id ?? null;
+  /** Set the session of one tab (default: the tab on screen). With no tabs left, open one for it. */
+  const setTermId = useCallback((id: number | null, key?: number) => {
+    setTermTabs((tabs) => {
+      const target = key ?? activeTermKeyRef.current;
+      if (tabs.some((t) => t.key === target)) return tabs.map((t) => (t.key === target ? { ...t, id } : t));
+      if (id == null) return tabs;
+      const fresh = { key: termSeqRef.current, n: termSeqRef.current + 1, id };
+      termSeqRef.current += 1;
+      setActiveTermKey(fresh.key);
+      return [...tabs, fresh];
+    });
+  }, []);
+  const addTerminalTab = useCallback(() => {
+    const key = termSeqRef.current;
+    termSeqRef.current += 1;
+    setTermTabs((tabs) => [...tabs, { key, n: key + 1, id: null }]);
+    setActiveTermKey(key);
+  }, []);
+  /** Show a session that is already running (started by the agent) in a new tab. */
+  const adoptTerminalSession = useCallback((id: number, title: string) => {
+    const key = termSeqRef.current;
+    termSeqRef.current += 1;
+    setTermTabs((tabs) => [...tabs, { key, n: key + 1, id, title, adopted: true }]);
+    setActiveTermKey(key);
+    setTermOpen(true);
+  }, []);
+  const closeTerminalTab = useCallback((key: number) => {
+    setTermTabs((tabs) => {
+      const tab = tabs.find((t) => t.key === key);
+      if (tab?.id != null) void getDesktop().termKill({ id: tab.id }).catch(() => {});
+      const rest = tabs.filter((t) => t.key !== key);
+      if (key === activeTermKeyRef.current) {
+        const at = tabs.findIndex((t) => t.key === key);
+        const next = rest[Math.min(at, rest.length - 1)];
+        if (next) setActiveTermKey(next.key);
+      }
+      if (rest.length === 0) setTermOpen(false);
+      return rest;
+    });
+  }, []);
+  /** New project: end every shell and start over with one fresh tab. */
+  const resetTerminals = useCallback(() => {
+    setTermTabs((tabs) => {
+      for (const t of tabs) if (t.id != null) void getDesktop().termKill({ id: t.id }).catch(() => {});
+      const key = termSeqRef.current;
+      termSeqRef.current += 1;
+      setActiveTermKey(key);
+      return [{ key, n: 1, id: null }];
+    });
+  }, []);
   const [sidebarTab, setSidebarTab] = useState<"files" | "search">("files");
   const [searchQ, setSearchQ] = useState("");
   const [model, setModel] = useState("gpt-4o");
@@ -261,6 +342,8 @@ export function App() {
   const refreshWorkspaceRef = useRef<(ws: { name?: string; files?: IdeFile[] }) => Promise<void>>(async () => {});
   const queueRef = useRef(queue);
   queueRef.current = queue;
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
 
   const active = useMemo(
     () => files.find((f) => f.path === activePath) ?? files[0],
@@ -667,6 +750,13 @@ export function App() {
   const refreshProfile = useCallback(async (u: User) => {
     try {
       const token = await u.getIdToken();
+      // Through the app when possible: a page cannot read another site's API
+      // (the usage meter silently stayed at 0), and this uses the agent's server.
+      const viaApp = await tryDesktop()?.userProfile?.({ token, email: u.email ?? "", name: u.displayName ?? "" });
+      if (viaApp) {
+        if (viaApp.ok && viaApp.profile) setProfile(viaApp.profile as UserProfile);
+        return;
+      }
       await fetch(`${config.apiBase}/api/user`, {
         method: "POST",
         headers: {
@@ -753,10 +843,12 @@ export function App() {
       setChatOpen(true);
       setApproval(req);
     });
+    const offAgentTerm = desktop.onAgentTerminal?.(({ id, title }) => adoptTerminalSession(id, title));
     const offWs = desktop.onWorkspaceRefresh?.((ws) => void refreshWorkspaceRef.current(ws));
     return () => {
       offAgent?.();
       offApproval?.();
+      offAgentTerm?.();
       offWs?.();
     };
   }, [workspaceName]);
@@ -852,8 +944,7 @@ export function App() {
     setFiles(loaded);
     setWorkspaceOpen(true);
     setTermOpen(true);
-    setTermId(null);
-    setTermKey((k) => k + 1);
+    resetTerminals();
     setRecents(pushRecent({ root, name, openedAt: Date.now() }));
     setStatus(`${name} · ${loaded.length} files`);
     setQueue([]);
@@ -1013,14 +1104,15 @@ export function App() {
     }
   }, [desktopRoot, files.length]);
 
+  // "New terminal": show the panel if it is hidden, otherwise open another tab.
   const startShell = useCallback(async () => {
-    setTermOpen(true);
-    if (termId != null) {
-      try { await getDesktop().termKill({ id: termId }); } catch { /* */ }
+    if (!termOpen && termTabs.length > 0) {
+      setTermOpen(true);
+      return;
     }
-    setTermId(null);
-    setTermKey((k) => k + 1);
-  }, [termId]);
+    setTermOpen(true);
+    addTerminalTab();
+  }, [termOpen, termTabs.length, addTerminalTab]);
 
   const runActive = useCallback(async () => {
     if (!desktopRoot) {
@@ -1286,9 +1378,14 @@ export function App() {
     setReviewOpen(false);
     try {
       const token = user ? await user.getIdToken() : undefined;
+      // Earlier turns of this chat (not notices or errors, and not the message being sent now).
+      const turns = chatRef.current.filter((m) => (!m.kind || m.kind === "normal") && m.content.trim());
+      if (turns[turns.length - 1]?.role === "user") turns.pop();
+      const history = turns.slice(-12).map((m) => ({ role: m.role, content: m.content.slice(0, 3000) }));
       const result = await getDesktop().agentRun({
         root: desktopRoot,
         task: text,
+        history,
         token,
         model:
           provider === "tatai-brain"
@@ -1339,12 +1436,16 @@ export function App() {
         const isLimit =
           result.error === "free_limit_reached" || result.error === "upgrade_required";
         const needPull = result.error === "model_not_installed";
-        const err = sanitizeUiLabel(result.message || result.error || "Agent failed");
+        const err = sanitizeUiLabel(result.message || agentErrorText(result.error) || "Agent failed");
         setChat((c) =>
           pushChatUnique(c, {
             role: "assistant",
             content: isLimit
-              ? "Free daily limit reached. Upgrade to keep using Agent — or switch to Free · Local."
+              ? `You have used your ${FREE_LIMIT} free tasks for now.${
+                  result.resetAt
+                    ? ` They come back at ${new Date(result.resetAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`
+                    : " They come back within 5 hours."
+                } Upgrade for unlimited use, or switch to Free · Local.`
               : needPull
                 ? `${err} Use Pull next to the model name.`
                 : err,
@@ -1480,6 +1581,26 @@ export function App() {
       await getDesktop().agentCancel();
       setStatus("Stopping…");
     } catch { /* */ }
+  }
+
+  /** Run a waiting message next: move it to the front and stop the current run. */
+  function sendQueuedNow(id: string) {
+    setQueue((q) => {
+      const item = q.find((x) => x.id === id);
+      return item ? [item, ...q.filter((x) => x.id !== id)] : q;
+    });
+    setStatus("Stopping the current task to send this now…");
+    void stopAgent();
+  }
+
+  /** Take a waiting message back into the composer to change it. */
+  function editQueued(id: string) {
+    const item = queue.find((x) => x.id === id);
+    if (!item) return;
+    setQueue((q) => q.filter((x) => x.id !== id));
+    setInput(item.text);
+    setChatImages(item.images);
+    composerRef.current?.focus();
   }
 
   function clearQueue() {
@@ -1642,7 +1763,7 @@ export function App() {
     return (
       <div className="welcome">
         <div className="welcome-header drag">
-          <span>tatAI Code</span>
+          <span>tatAI Code IDE</span>
           <div className="grow" />
           {user ? (
             <div className="no-drag account-chip" title={user.email || ""}>
@@ -1662,8 +1783,8 @@ export function App() {
         </div>
         <div className="welcome-body">
           <img className="brand-icon" src="./logo.png" alt="tatAI Code IDE" />
-          <h1 className="brand-title">tatAI</h1>
-          <div className="brand-sub"><span>Code</span> · Mac IDE</div>
+          <h1 className="brand-title">tatAI Code IDE</h1>
+          <div className="brand-sub">The AI code editor for Mac</div>
 
           <div className="tiles">
             <button className="tile" onClick={() => void openFolder()}><IconFolder /><span>Open project</span></button>
@@ -1711,7 +1832,7 @@ export function App() {
       <div className="topbar drag">
         <button className="tool no-drag" onClick={() => { setWorkspaceOpen(false); setStatus(""); }} title="Home">
           <img src="./logo.png" alt="" width={18} height={18} style={{ borderRadius: 5 }} />
-          <span>{workspaceName || "tatAI Code"}</span>
+          <span>{workspaceName || "tatAI Code IDE"}</span>
         </button>
         <button className="tool no-drag" onClick={() => void openFolder()}><IconFolder style={{ width: 14, height: 14 }} /> Open</button>
         <button className="tool no-drag" onClick={() => void newFile()}><IconPlus style={{ width: 14, height: 14 }} /> New</button>
@@ -2067,17 +2188,48 @@ export function App() {
             )}
           </div>
 
-          {termOpen && (
-            <TerminalPane
-              key={termKey}
-              cwd={desktopRoot}
-              visible={termOpen}
-              sessionId={termId}
-              onSessionId={setTermId}
-              onClose={() => setTermOpen(false)}
-              autoStart={termId == null}
-            />
-          )}
+          {/* Kept mounted while hidden, so shells and their output survive closing the panel. */}
+          <div className="panel-term" style={termOpen ? undefined : { display: "none" }}>
+            <div className="panel-tabs" role="tablist" aria-label="Terminals">
+              {termTabs.map((t) => (
+                <div key={t.key} className={`panel-tab ${t.key === activeTermKey ? "active" : ""}`}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={t.key === activeTermKey}
+                    className="panel-tab-name"
+                    title={t.title ? `Started by the agent: ${t.title}` : undefined}
+                    onClick={() => setActiveTermKey(t.key)}
+                  >
+                    {t.title ? t.title.slice(0, 28) : `Terminal${termTabs.length > 1 || t.n > 1 ? ` ${t.n}` : ""}`}
+                  </button>
+                  <button
+                    type="button"
+                    className="panel-tab-close"
+                    title="Close this terminal"
+                    aria-label={`Close terminal ${t.n}`}
+                    onClick={() => closeTerminalTab(t.key)}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+              <button type="button" className="panel-icon-btn" title="New terminal (⌃`)" aria-label="New terminal" onClick={addTerminalTab}>+</button>
+              <div className="grow" />
+              <button type="button" className="panel-icon-btn" title="Hide the terminal panel (⌘J)" aria-label="Hide terminal panel" onClick={() => setTermOpen(false)}>×</button>
+            </div>
+            {termTabs.map((t) => (
+              <TerminalPane
+                key={t.key}
+                cwd={desktopRoot}
+                active={termOpen && t.key === activeTermKey}
+                sessionId={t.id}
+                onSessionId={(id) => setTermId(id, t.key)}
+                autoStart={t.id == null}
+                showBacklog={t.adopted}
+              />
+            ))}
+          </div>
         </main>
 
         {chatOpen ? (
@@ -2395,15 +2547,26 @@ export function App() {
                         onClick={() => setStatusOpen((s) => ({ ...s, queue: !s.queue }))}
                       >
                         <span className="chev">{statusOpen.queue ? "▾" : "▸"}</span>
-                        <span>{queue.length} Queued</span>
+                        <span>{queue.length} waiting · runs after the current task</span>
                       </button>
                       {statusOpen.queue && (
                         <div className="agent-queue-list">
                           {queue.map((q, i) => (
                             <div key={q.id} className="agent-queue-item">
-                              <span>{i + 1}. {q.text || "Image task"}{q.labels.length ? ` · ${q.labels.join(", ")}` : ""}</span>
+                              <span title={q.text}>{i + 1}. {q.text || "Image task"}{q.labels.length ? ` · ${q.labels.join(", ")}` : ""}</span>
                               <button
                                 type="button"
+                                className="queue-now"
+                                title="Stop the current task and run this one now"
+                                onClick={() => sendQueuedNow(q.id)}
+                              >
+                                Send now
+                              </button>
+                              <button type="button" title="Edit this message" onClick={() => editQueued(q.id)}>Edit</button>
+                              <button
+                                type="button"
+                                title="Remove from the queue"
+                                aria-label="Remove from the queue"
                                 onClick={() => setQueue((prev) => prev.filter((x) => x.id !== q.id))}
                               >
                                 ×

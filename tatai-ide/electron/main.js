@@ -225,8 +225,13 @@ async function loadWorkspace(root) {
 }
 
 function appIcon() {
-  if (fssync.existsSync(ICON_ICNS)) return nativeImage.createFromPath(ICON_ICNS);
-  if (fssync.existsSync(ICON_PNG)) return nativeImage.createFromPath(ICON_PNG);
+  // PNG first: nativeImage cannot read .icns, and an empty image silently
+  // leaves the Dock showing the default Electron icon.
+  for (const file of [ICON_PNG, ICON_ICNS]) {
+    if (!fssync.existsSync(file)) continue;
+    const image = nativeImage.createFromPath(file);
+    if (!image.isEmpty()) return image;
+  }
   return undefined;
 }
 
@@ -748,6 +753,56 @@ ipcMain.handle("ide:openExternal", async (_event, payload) => {
   return { ok: true };
 });
 
+/** Output of sessions the agent started, kept so a tab opened a moment later can show it from the start. */
+const sessionBacklog = new Map();
+
+/** Start a long-running command for the agent in its own terminal session. */
+function startAgentProcess(win, command, cwd) {
+  const sh = commandShell(command);
+  let buffer = "";
+  let exitCode = null;
+  const keep = (data) => {
+    buffer += data;
+    if (buffer.length > 200000) buffer = buffer.slice(-200000);
+  };
+  let id;
+  let stop;
+  if (pty) {
+    const proc = pty.spawn(sh.file, sh.args, {
+      name: "xterm-256color",
+      cols: 120,
+      rows: 30,
+      cwd,
+      env: { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor" },
+    });
+    proc.onData(keep);
+    proc.onExit(({ exitCode: code }) => { exitCode = code ?? 0; });
+    id = attachPtySession(win, proc, { kind: "agent" });
+    stop = () => { try { proc.kill(); } catch { /* gone */ } };
+  } else {
+    const child = spawn(sh.file, sh.args, { cwd, env: process.env });
+    child.stdout?.on("data", (b) => keep(b.toString()));
+    child.stderr?.on("data", (b) => keep(b.toString()));
+    child.on("close", (code) => { exitCode = code ?? 0; });
+    id = attachChildSession(win, child, { kind: "agent" });
+    stop = () => { try { child.kill(); } catch { /* gone */ } };
+  }
+  sessionBacklog.set(id, () => buffer);
+  if (!win.isDestroyed()) win.webContents.send("ide:agent-terminal", { id, title: command });
+  return {
+    id,
+    output: () => buffer,
+    running: () => exitCode === null,
+    exitCode: () => exitCode,
+    stop,
+  };
+}
+
+ipcMain.handle("ide:termBacklog", async (_event, payload) => {
+  const read = sessionBacklog.get(payload?.id);
+  return { data: read ? read() : "" };
+});
+
 /** Shell commands the agent is waiting on the user to allow: id -> resolve. */
 const pendingApprovals = new Map();
 
@@ -775,6 +830,9 @@ ipcMain.handle("ide:agentRun", async (event, payload) => {
     onProgress: (p) => {
       if (!win?.isDestroyed()) win.webContents.send("ide:agent-progress", p);
     },
+    history: Array.isArray(payload?.history) ? payload.history : [],
+    // Long-running commands open in a terminal tab the user can watch.
+    startProcess: (command, cwd) => startAgentProcess(win, command, cwd),
     // Show the command in the agent panel and wait for Allow / Deny.
     approveCommand: (command) =>
       new Promise((resolve) => {
@@ -794,6 +852,27 @@ ipcMain.handle("ide:agentRun", async (event, payload) => {
     } catch { /* */ }
   }
   return result;
+});
+
+const TATAI_API_BASE = process.env.TATAI_API_BASE || "https://www.tatai.cloud";
+
+/** The signed-in user's plan and usage, from the same server the agent talks to. */
+ipcMain.handle("ide:userProfile", async (_event, payload) => {
+  const token = payload?.token;
+  if (!token) return { ok: false, error: "login_required" };
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+  try {
+    await fetch(`${TATAI_API_BASE}/api/user`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ email: payload.email || "", name: payload.name || "" }),
+    });
+    const res = await fetch(`${TATAI_API_BASE}/api/user`, { headers });
+    if (!res.ok) return { ok: false, error: `http_${res.status}` };
+    return { ok: true, profile: await res.json() };
+  } catch {
+    return { ok: false, error: "network_error" };
+  }
 });
 
 ipcMain.handle("ide:complete", async (_event, payload) => {
