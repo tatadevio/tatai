@@ -13,7 +13,8 @@ import { Check, ChevronLeft, ChevronRight, Code2, Copy, Download, ExternalLink, 
  */
 
 export type ProjectFile = { path: string; lang: string; code: string; done: boolean };
-type Project = { files: ProjectFile[] };
+/** `interrupted`: the reply stopped before the last file was finished, so what is shown may be cut short. */
+type Project = { files: ProjectFile[]; interrupted: boolean };
 
 const projects = new Map<string, Project>();
 
@@ -36,8 +37,13 @@ const WEB_LANG: Record<string, "html" | "css" | "js"> = { html: "html", htm: "ht
  * (index.html, styles.css, script.js), so the preview is never an unstyled page.
  * With two or more files the blocks are replaced by one marker block that the
  * chat renders as a project card. Otherwise the text is returned as is.
+ *
+ * `live` says the reply is still being written. A reply that is no longer
+ * being written but ends inside a file (the connection dropped, the page was
+ * left, the chat was reopened later) is shown as it stands and marked
+ * interrupted, instead of "Writing…" for ever.
  */
-export function extractProject(markdown: string): string {
+export function extractProject(markdown: string, live = true): string {
   if (!markdown.includes("```")) return markdown;
   type Block = { lang: string; name: string; code: string; done: boolean; span: [number, number] };
   const blocks: Block[] = [];
@@ -78,7 +84,8 @@ export function extractProject(markdown: string): string {
   // One web file still being written is the start of a project: show the card at once, not raw code.
   const starting = named.length === 1 && !named[0].done && (!!WEB_LANG[named[0].lang] || named[0].name.startsWith("screens/"));
   if (named.length < 2 && !starting) return markdown;
-  const files: ProjectFile[] = named.map((b) => ({ lang: b.lang, path: b.name, code: b.code, done: b.done }));
+  const interrupted = !live && named.some((b) => !b.done);
+  const files: ProjectFile[] = named.map((b) => ({ lang: b.lang, path: b.name, code: b.code, done: b.done || !live }));
   const spans = named.map((b) => b.span);
 
   // Later versions of the same path replace earlier ones.
@@ -86,7 +93,7 @@ export function extractProject(markdown: string): string {
   for (const f of files) byPath.set(f.path, f);
   const unique = [...byPath.values()];
   const key = keyFor(unique);
-  projects.set(key, { files: unique });
+  projects.set(key, { files: unique, interrupted });
   if (projects.size > 40) projects.delete(projects.keys().next().value as string);
 
   let out = "";
@@ -382,6 +389,7 @@ export function ProjectArtifact({ id }: { id: string }) {
   const pages = files.filter((f) => /\.html?$/.test(f.path));
   const entry = pages.find((f) => /(^|\/)index\.html?$/.test(f.path))?.path ?? pages[0]?.path ?? "";
   const complete = files.length > 0 && files.every((f) => f.done);
+  const interrupted = project?.interrupted ?? false;
   const design = isDesign(files);
   const saved = views.get(id);
   const [view, setViewState] = useState<"preview" | "files">(saved?.view ?? "preview");
@@ -410,13 +418,14 @@ export function ProjectArtifact({ id }: { id: string }) {
   }, [files]);
 
   useEffect(() => {
-    if (complete) {
+    // A project that was cut short is shown, but not kept in the library.
+    if (complete && !interrupted) {
       onComplete?.({ title, files });
       const plain = files.map(({ path, lang, code }) => ({ path, lang, code }));
       void saveCreation({ id: creationId("site", plain.map((f) => f.path + f.code).join("\n")), kind: "site", title, files: plain });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [complete, id]);
+  }, [complete, interrupted, id]);
 
   if (!project) return null;
 
@@ -456,6 +465,11 @@ export function ProjectArtifact({ id }: { id: string }) {
           {!complete && (
             <span className="ml-1 flex items-center gap-1.5 text-xs text-neutral-500 dark:text-white/50 truncate" role="status">
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> {design ? "Designing" : "Writing"} {writing?.path.split("/").pop() ?? "files"}
+            </span>
+          )}
+          {interrupted && (
+            <span className="ml-1 text-xs text-amber-600 dark:text-amber-400 truncate" role="status" title="The reply stopped before every file was finished. Ask again to get the full version.">
+              Stopped early
             </span>
           )}
           <div className="ml-auto flex items-center gap-0.5 shrink-0">

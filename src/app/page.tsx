@@ -1,7 +1,7 @@
 "use client";
 
-import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport } from "ai";
+import { useChat, Chat } from "@ai-sdk/react";
+import { DefaultChatTransport, type UIMessage } from "ai";
 import { memo, useRef, useEffect, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { getFirebaseAuth } from "@/lib/firebase";
@@ -13,7 +13,7 @@ import {
   Zap as ZapIcon, Mic, MicOff, Volume2, Video, VideoOff, PhoneOff,
   ThumbsUp, ThumbsDown, RefreshCw, Share2,
   MoreHorizontal, Pin, Pencil, Trash2, Link,
-  FolderPlus, Folder, ChevronRight, Download, ArrowUp } from "lucide-react";
+  FolderPlus, Folder, ChevronRight, Download, ArrowUp, ArrowDown, Square } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { TataILogo } from "@/components/Logo";
@@ -88,6 +88,88 @@ const BOTTOM_LINK_DEFS = [
 
 interface Session { id: string; title: string; pinned?: boolean; projectId?: string; }
 interface Project { id: string; name: string; icon: string; }
+
+// ── One chat for the whole visit ────────────────────────────────────────────
+// The chat lives outside the page component. Opening Library, Settings or any
+// other page and coming back shows the same conversation, and a reply that was
+// being written keeps being written (and is saved) while you are away. Before,
+// leaving the page threw the reply away and left a card "writing" for ever.
+const authTokenRef = { current: "" };
+const requestBodyRef = { current: { model: "nova" as string, language: "auto" } };
+const live = {
+  chat: null as Chat<UIMessage> | null,
+  /** The conversation the chat's messages belong to. */
+  sessionId: null as string | null,
+  /** Whose conversation it is; null for a guest. */
+  uid: null as string | null,
+  title: "Chat",
+  projectId: undefined as string | undefined,
+  /** The open chat page's error handler; an error that arrives while no page is open waits in `missedError`. */
+  onError: null as ((err: Error) => void) | null,
+  missedError: null as Error | null,
+};
+
+const isBusy = (chat: Chat<UIMessage>) => chat.status === "streaming" || chat.status === "submitted";
+
+/** Save the conversation in this browser and, for signed-in users, to their account. */
+async function saveConversation(messages: UIMessage[]) {
+  const { sessionId, uid, title, projectId } = live; // read now: they may change while the request is prepared
+  if (!sessionId || !uid || messages.length === 0) return;
+  // Only text is kept; inline pictures are far too large to store.
+  const saveable = messages.map((m) => ({
+    ...m,
+    parts: m.parts.filter((p) => p.type === "text").map((p) => ({
+      ...p,
+      text: p.type === "text" && p.text.includes("data:image/") ? "[Generated image — not saved]" : (p as { text?: string }).text,
+    })),
+  }));
+  try { localStorage.setItem(`tatai_msgs_${uid}_${sessionId}`, JSON.stringify(saveable)); } catch {}
+  try {
+    const user = getFirebaseAuth().currentUser;
+    if (!user || user.uid !== uid) return;
+    const token = await user.getIdToken();
+    await fetch("/api/conversations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ id: sessionId, title, messages: saveable, projectId }),
+    });
+  } catch {}
+}
+
+function makeChat() {
+  return new Chat<UIMessage>({
+    // The sign-in token, model and language are read at the moment each message is sent, never at page load.
+    transport: new DefaultChatTransport({
+      api: "/api/chat",
+      headers: async (): Promise<Record<string, string>> => {
+        try {
+          const auth = getFirebaseAuth();
+          await auth.authStateReady(); // a message sent right after the page opens still goes out signed in
+          const token = (await auth.currentUser?.getIdToken()) ?? "";
+          authTokenRef.current = token;
+          return token ? { Authorization: `Bearer ${token}` } : {};
+        } catch {
+          return authTokenRef.current ? { Authorization: `Bearer ${authTokenRef.current}` } : {};
+        }
+      },
+      body: () => requestBodyRef.current,
+    }),
+    onError: (err) => {
+      if (live.onError) live.onError(err);
+      else live.missedError = err;
+    },
+    // A reply that finishes while another page is open is still saved.
+    // A reply that was stopped is saved by whoever stopped it, before the chat moves on.
+    onFinish: ({ messages, isAbort }) => {
+      if (!isAbort) void saveConversation(messages);
+    },
+  });
+}
+
+/** True when a reply ends inside a code block: it was cut off before it finished. */
+function endsMidFile(text: string) {
+  return (text.match(/^[ \t]*```/gm)?.length ?? 0) % 2 === 1;
+}
 
 const PROJECT_ICONS = ["📁","💼","📚","✍️","🏥","✈️","💰","🎯","🛠️","🎨","🔬","🎵"];
 
@@ -183,9 +265,9 @@ function MessageActions({ text, onRegenerate, isLast, sessionId, getMessages }: 
 // updates (typing, other state), so previews and cards inside it stay put.
 const MessageContent = memo(MessageContentImpl);
 
-function MessageContentImpl({ content, onAnswer }: { content: string; onAnswer?: (text: string) => void }) {
+function MessageContentImpl({ content, onAnswer, live: writing }: { content: string; onAnswer?: (text: string) => void; live: boolean }) {
   // Named file blocks (```css styles.css) become one project card.
-  const text = useMemo(() => extractProject(content), [content]);
+  const text = useMemo(() => extractProject(content, writing), [content, writing]);
   // Built once per reply, so cards (previews, design canvases) keep their state while the reply streams in.
   const components = useMemo<Components>(() => ({
         p: ({ children }) => <p className="mb-3 last:mb-0 leading-[1.72]">{children}</p>,
@@ -332,8 +414,11 @@ export default function Home() {
   const [input, setInput] = useState("");
   const [isMobile, setIsMobile] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [activeSession, setActiveSession] = useState<string | null>(null);
+  // Coming back from another page: start from the conversation that is still open.
+  const [sessions, setSessions] = useState<Session[]>(() =>
+    live.chat?.messages.length && live.sessionId ? [{ id: live.sessionId, title: live.title, projectId: live.projectId }] : []);
+  const [activeSession, setActiveSession] = useState<string | null>(() =>
+    live.chat?.messages.length ? live.sessionId : null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -400,18 +485,45 @@ export default function Home() {
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
   const lastSpokenMsgIdRef = useRef<string | null>(null);
   const listeningActiveRef = useRef(false);
-  const authTokenRef = useRef<string>("");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const synthRef = useRef<any>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // Preserve guest chat across login so it isn't lost when auth state changes
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const pendingGuestChatRef = useRef<{ messages: any[]; title: string; sessionId: string } | null>(null);
+  // The scrolling list of messages, and whether it is following the newest text.
+  const scrollBoxRef = useRef<HTMLDivElement>(null);
+  const scrollContentRef = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const upIntentAtRef = useRef(0);
+  const [showJump, setShowJump] = useState(false);
+  // Each request to open a chat gets a number, so a slow one cannot overwrite a newer one.
+  const loadSeqRef = useRef(0);
+
+  // The chat itself. The browser keeps one for the whole visit; the server makes a throwaway one per render.
+  const [chat] = useState(() => (typeof window === "undefined" ? makeChat() : (live.chat ??= makeChat())));
+  const { messages, sendMessage, status, stop, regenerate } = useChat({ chat });
+
+  /** Make a conversation the open one (null: none). */
+  const setActive = useCallback((id: string | null) => {
+    live.sessionId = id;
+    setActiveSession(id);
+  }, []);
+
+  /** Close the open conversation: save and stop a reply in progress, then empty the chat. */
+  const resetChat = useCallback(() => {
+    loadSeqRef.current++;
+    const busy = isBusy(chat);
+    if (busy) {
+      void saveConversation(chat.messages);
+      void chat.stop();
+    }
+    setActive(null);
+    chat.messages = [];
+    // A stopped reply can still deliver one last piece: make sure it does not land in the next chat.
+    if (busy) setTimeout(() => { if (!live.sessionId) chat.messages = []; }, 80);
+  }, [chat, setActive]);
 
   // Detect mobile and set initial sidebar state
   useEffect(() => {
@@ -445,69 +557,65 @@ export default function Home() {
 
   // Load sessions — Redis for logged-in users, localStorage for guests
   useEffect(() => {
-    // Capture pending guest chat BEFORE resetting state
-    const pending = pendingGuestChatRef.current;
-    pendingGuestChatRef.current = null;
+    const uid = user?.uid ?? null;
+    const urlChatId = initialChatIdRef.current; // captured at mount: the URL may have been rewritten since
+    const starting = !!STARTER_PROMPTS[new URLSearchParams(window.location.search).get("start") ?? ""];
+    const open = chat.messages.length > 0 && !!live.sessionId;
+    // The same person coming back from another page keeps the chat as it is, reply in progress included.
+    const keep = open && live.uid === uid && !starting && (!urlChatId || urlChatId === live.sessionId);
+    // A guest who signs in keeps the chat too: it moves into the account.
+    const adopt = open && live.uid === null && uid !== null && !starting;
 
-    setSessions([]);
-    setActiveSession(null);
-    setMessages([]);
+    if (!keep && !adopt) {
+      resetChat();
+      setSessions([]);
+    }
+    live.uid = uid;
     if (!user) return;
 
-    // Use ref captured at mount — window.location.search may already be cleared by URL sync effect
-    const urlChatId = initialChatIdRef.current;
+    let cancelled = false;
+    // Chats started while the list was loading stay in it.
+    const merge = (list: Session[]) => setSessions((prev) => {
+      const ids = new Set(list.map((x) => x.id));
+      return [...prev.filter((x) => !ids.has(x.id)), ...list];
+    });
+    const fromBrowser = () => {
+      if (!storageKey) return;
+      const saved = localStorage.getItem(storageKey);
+      if (saved) { try { const list = JSON.parse(saved); if (Array.isArray(list)) merge(list); } catch {} }
+    };
+    const openFromUrl = () => { if (!keep && !adopt && urlChatId) void loadSession(urlChatId); };
 
-    user.getIdToken().then(token => {
-      // Save pending guest chat to Redis immediately (fire-and-forget)
-      if (pending && pending.messages.length > 0) {
-        fetch("/api/conversations", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ id: pending.sessionId, title: pending.title, messages: pending.messages }),
-        }).catch(() => {});
-      }
+    if (adopt) void saveConversation(chat.messages);
 
-      return fetch("/api/conversations", { headers: { Authorization: `Bearer ${token}` } })
-        .then(r => r.json())
-        .then((data: any) => {
-          const cloudSessions = Array.isArray(data) && data.length > 0
-            ? data.map((s: any) => ({ id: s.id, title: s.title ?? "Chat", pinned: s.pinned, projectId: s.projectId }))
-            : [];
-
-          if (pending && pending.messages.length > 0) {
-            // Merge pending session with cloud sessions (pending first, dedup by id)
-            const merged = [
-              { id: pending.sessionId, title: pending.title },
-              ...cloudSessions.filter((s: any) => s.id !== pending.sessionId),
-            ];
-            setSessions(merged);
-            setActiveSession(pending.sessionId);
-            setMessages(pending.messages);
-          } else {
-            if (cloudSessions.length > 0) {
-              setSessions(cloudSessions);
-            } else if (storageKey) {
-              const saved = localStorage.getItem(storageKey);
-              if (saved) { try { setSessions(JSON.parse(saved)); } catch {} }
-            }
-            if (urlChatId) loadSession(urlChatId);
-          }
-        })
-        .catch(() => {
-          if (storageKey) {
-            const saved = localStorage.getItem(storageKey);
-            if (saved) { try { setSessions(JSON.parse(saved)); } catch {} }
-          }
-          if (pending && pending.messages.length > 0) {
-            setActiveSession(pending.sessionId);
-            setMessages(pending.messages);
-          } else if (urlChatId) {
-            loadSession(urlChatId);
-          }
-        });
-    }).catch(() => {});
+    user.getIdToken()
+      .then(token => fetch("/api/conversations", { headers: { Authorization: `Bearer ${token}` } }))
+      .then(r => r.json())
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .then((data: any) => {
+        if (cancelled) return;
+        if (Array.isArray(data) && data.length > 0) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          merge(data.map((x: any) => ({ id: x.id, title: x.title ?? "Chat", pinned: x.pinned, projectId: x.projectId })));
+        } else {
+          fromBrowser();
+        }
+        openFromUrl();
+      })
+      .catch(() => {
+        if (cancelled) return;
+        fromBrowser();
+        openFromUrl();
+      });
+    return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.uid]);
+
+  // The open conversation's title, for saving it.
+  useEffect(() => {
+    const current = sessions.find((x) => x.id === activeSession);
+    if (current) { live.title = current.title; live.projectId = current.projectId; }
+  }, [sessions, activeSession]);
 
   // Keep Firebase auth token fresh in ref (for chat transport headers)
   useEffect(() => {
@@ -564,32 +672,14 @@ export default function Home() {
     };
   }, []);
 
-  const requestBodyRef = useRef({ model: activeModelDef.apiModel as string, language: chatLanguage });
   useEffect(() => {
     requestBodyRef.current = { model: activeModelDef.apiModel, language: chatLanguage };
   }, [activeModelDef.apiModel, chatLanguage]);
 
-  const { messages, sendMessage, status, setMessages } = useChat({
-    // The chat keeps the first transport it is given, so the sign-in token, model
-    // and language are read at the moment each message is sent, never at page load.
-    transport: new DefaultChatTransport({
-      api: "/api/chat",
-      headers: async (): Promise<Record<string, string>> => {
-        try {
-          const auth = getFirebaseAuth();
-          await auth.authStateReady(); // a message sent right after the page opens still goes out signed in
-          const token = (await auth.currentUser?.getIdToken()) ?? "";
-          authTokenRef.current = token;
-          return token ? { Authorization: `Bearer ${token}` } : {};
-        } catch {
-          return authTokenRef.current ? { Authorization: `Bearer ${authTokenRef.current}` } : {};
-        }
-      },
-      body: () => requestBodyRef.current,
-    }),
-    // The server can refuse a message (limit reached, sign-in expired, outage).
-    // Without this the message just sat there with no reply and no explanation.
-    onError: (err) => {
+  // The server can refuse a message (limit reached, sign-in expired, outage).
+  // Without this the message just sat there with no reply and no explanation.
+  useEffect(() => {
+    const onError = (err: Error) => {
       const detail = String(err?.message ?? "");
       if (detail.includes("guest_limit_reached")) {
         setShowLimitModal("login");
@@ -604,8 +694,12 @@ export default function Home() {
       } else {
         setChatError("The message was not sent. Check your connection and try again.");
       }
-    },
-  });
+    };
+    live.onError = onError;
+    // Something went wrong while another page was open: say so now.
+    if (live.missedError) { onError(live.missedError); live.missedError = null; }
+    return () => { live.onError = null; };
+  }, []);
 
   // Image and video requests carry the signed-in user's token.
   useEffect(() => {
@@ -625,8 +719,14 @@ export default function Home() {
     window.history.replaceState(null, "", "/");
     const id = Date.now().toString();
     setSessions((p) => [{ id, title: prompt.slice(0, 40) }, ...p]);
-    setActiveSession(id);
-    void sendMessageRef.current({ text: prompt });
+    setActive(id);
+    // A reply that was still being written is stopped first; give it a moment to let go.
+    const timer = setTimeout(() => {
+      if (live.sessionId !== id) return;
+      chat.messages = [];
+      void sendMessageRef.current({ text: prompt });
+    }, 150);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated, authLoading]);
 
@@ -636,34 +736,21 @@ export default function Home() {
   const answerQuestions = useCallback((text: string) => { void sendMessageRef.current({ text }); }, []);
 
   const isLoading = status === "streaming" || status === "submitted";
+  // The last message is a question with no reply, or a reply cut off inside a file.
+  const lastMessage = messages[messages.length - 1];
+  const lastMessageText = lastMessage?.parts.map(p => p.type === "text" ? p.text : "").join("") ?? "";
+  const replyInterrupted = !isLoading && !!lastMessage &&
+    (lastMessage.role === "user" || lastMessageText.trim() === "" || endsMidFile(lastMessageText));
   // A new attempt clears the previous error.
   useEffect(() => {
     if (status === "submitted") setChatError(null);
   }, [status]);
 
-  // Auto-save conversation to Redis after each message
+  // Auto-save the conversation shortly after it changes
   useEffect(() => {
     if (!user || !activeSession || messages.length === 0) return;
     if (convSaveTimer.current) clearTimeout(convSaveTimer.current);
-    convSaveTimer.current = setTimeout(async () => {
-      try {
-        const token = await user.getIdToken();
-        const sess = sessions.find(s => s.id === activeSession);
-        // Strip inline base64 images before saving (they're too large for Redis)
-        const saveable = messages.map(m => ({
-          ...m,
-          parts: m.parts.filter((p: any) => p.type === "text").map((p: any) => ({
-            ...p,
-            text: p.text?.includes("data:image/") ? "[Generated image — not saved]" : p.text,
-          })),
-        }));
-        await fetch("/api/conversations", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ id: activeSession, title: sess?.title ?? "Chat", messages: saveable, projectId: sess?.projectId }),
-        });
-      } catch {}
-    }, 1500);
+    convSaveTimer.current = setTimeout(() => { void saveConversation(messages); }, 1500);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, activeSession]);
 
@@ -674,23 +761,58 @@ export default function Home() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessions, storageKey]);
 
-  // Persist messages for active session (only for logged-in users)
-  useEffect(() => {
-    if (!storageKey) return;
-    if (activeSession && messages.length > 0 && !isLoading) {
-      try {
-        const serializable = messages.map(m => ({
-          ...m,
-          parts: m.parts.filter(p => p.type === "text"),
-        }));
-        localStorage.setItem(`tatai_msgs_${user?.uid}_${activeSession}`, JSON.stringify(serializable));
-      } catch {}
-    }
-  }, [messages, activeSession, isLoading]);
+  // ── Scrolling ──
+  // The list follows the newest text only while you are at the bottom. Scroll up
+  // and it stays where you put it, even while a long reply is being written.
+  // (It used to jump back to the bottom on every new word.)
+  const scrollToBottom = useCallback(() => {
+    const box = scrollBoxRef.current;
+    if (!box) return;
+    pinnedRef.current = true;
+    setShowJump(false);
+    box.scrollTop = box.scrollHeight;
+  }, []);
 
+  const markScrollIntent = useCallback(() => { upIntentAtRef.current = performance.now(); }, []);
+
+  const onScrollBox = useCallback(() => {
+    const box = scrollBoxRef.current;
+    if (!box) return;
+    const top = box.scrollTop;
+    const fromBottom = box.scrollHeight - top - box.clientHeight;
+    const movedUp = top < lastScrollTopRef.current - 1;
+    const byHand = performance.now() - upIntentAtRef.current < 250;
+    lastScrollTopRef.current = top;
+    if (movedUp && (byHand || fromBottom >= 24)) pinnedRef.current = false;
+    else if (fromBottom < 24 && !byHand) pinnedRef.current = true;
+    setShowJump(!pinnedRef.current && fromBottom > 160);
+  }, []);
+
+  // Whenever the conversation grows (new text, a preview appearing, an image loading), follow it if pinned.
+  const hasMessages = messages.length > 0;
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    const box = scrollBoxRef.current;
+    const content = scrollContentRef.current;
+    if (!box || !content) return;
+    const follow = () => {
+      if (pinnedRef.current) box.scrollTop = box.scrollHeight;
+      // Not following: offer a way back once the newest text is well out of view.
+      else setShowJump(box.scrollHeight - box.scrollTop - box.clientHeight > 160);
+    };
+    const observer = new ResizeObserver(follow);
+    observer.observe(content);
+    observer.observe(box);
+    follow();
+    return () => observer.disconnect();
+  }, [hasMessages]);
+
+  // Sending a message, or opening another chat, always goes to the newest message.
+  useEffect(() => {
+    if (status === "submitted") scrollToBottom();
+  }, [status, scrollToBottom]);
+  useEffect(() => {
+    scrollToBottom();
+  }, [activeSession, scrollToBottom]);
 
   const autoResize = useCallback(() => {
     const ta = textareaRef.current;
@@ -958,7 +1080,7 @@ export default function Home() {
       const sessionId = activeSession ?? Date.now().toString();
       if (!activeSession) {
         setSessions(p => [{ id: sessionId, title: text.slice(0, 40) }, ...p]);
-        setActiveSession(sessionId);
+        setActive(sessionId);
       }
       setInput(text.trim());
       sendMessage({ text: text.trim() });
@@ -1066,14 +1188,7 @@ export default function Home() {
     if (!user) {
       const count = parseInt(localStorage.getItem("tatai_guest_msgs") ?? "0");
       if (count >= 4) {
-        // Preserve current chat so it survives across the login flow
-        if (messages.length > 0) {
-          pendingGuestChatRef.current = {
-            messages: [...messages],
-            title: sessions.find(s => s.id === activeSession)?.title ?? "Chat",
-            sessionId: activeSession ?? Date.now().toString(),
-          };
-        }
+        // The chat stays open through sign-in and moves into the account (see the session loader).
         setShowLimitModal("login");
         return false;
       }
@@ -1123,7 +1238,7 @@ export default function Home() {
       sessionId = Date.now().toString();
       const newSession = { id: sessionId, title: titleText.slice(0, 40) };
       setSessions((p) => [newSession, ...p]);
-      setActiveSession(sessionId);
+      setActive(sessionId);
     }
 
     if (attachments.length > 0) {
@@ -1164,7 +1279,7 @@ export default function Home() {
 
         setTimeout(() => {
           setMsgFileNames(prev => {
-            const lastUserMsg = [...messages].reverse().find(m => m.role === "user");
+            const lastUserMsg = [...chat.messages].reverse().find(m => m.role === "user");
             if (lastUserMsg) return { ...prev, [lastUserMsg.id]: capturedNames };
             return prev;
           });
@@ -1193,39 +1308,43 @@ export default function Home() {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); }
   }
 
+  /** Ask again for the last reply (or for a reply that never came). Attachments are sent again too. */
   function regenerateLast() {
-    const lastUser = [...messages].reverse().find(m => m.role === "user");
-    if (!lastUser) return;
-    const text = lastUser.parts.filter(p => p.type === "text").map(p => p.type === "text" ? p.text : "").join("");
-    // Remove last assistant message then resend
-    setMessages(messages.filter(m => m.id !== messages[messages.length - 1]?.id));
-    setTimeout(() => sendMessage({ text }), 50);
+    if (isLoading || messages.length === 0) return;
+    setChatError(null);
+    void regenerate();
   }
 
   function newChat() {
-    setMessages([]);
+    resetChat();
     setInput("");
-    setActiveSession(null);
     setAttachments([]);
     setAttachPreviews([]);
     if (textareaRef.current) textareaRef.current.focus();
   }
 
   async function loadSession(id: string) {
-    setActiveSession(id);
-    setMessages([]);
+    if (id === live.sessionId && chat.messages.length > 0) return; // already open
+    resetChat();
+    const seq = loadSeqRef.current;
+    setActive(id);
+    const show = (list: unknown) => {
+      if (seq !== loadSeqRef.current || !Array.isArray(list)) return false; // another chat was opened meanwhile
+      chat.messages = list as UIMessage[];
+      return true;
+    };
     try {
       if (user) {
         const token = await user.getIdToken();
         const res = await fetch(`/api/conversations?id=${id}`, { headers: { Authorization: `Bearer ${token}` } });
         if (res.ok) {
           const data = await res.json();
-          if (data.messages) { setMessages(data.messages); return; }
+          if (show(data.messages)) return;
         }
       }
       // Fallback: localStorage
       const saved = localStorage.getItem(`tatai_msgs_${user?.uid}_${id}`);
-      if (saved) setMessages(JSON.parse(saved) as any);
+      if (saved) show(JSON.parse(saved));
     } catch {}
   }
 
@@ -1754,7 +1873,15 @@ export default function Home() {
         </header>
 
         {/* Messages / Welcome */}
-        <div className={`overflow-y-auto ${messages.length === 0 ? "flex-1 sm:flex-[0.72]" : "flex-1"}`}>
+        <div className={`relative min-h-0 flex flex-col ${messages.length === 0 ? "flex-1 sm:flex-[0.72]" : "flex-1"}`}>
+        <div
+          ref={scrollBoxRef}
+          onScroll={onScrollBox}
+          onWheel={(e) => { if (e.deltaY < 0) markScrollIntent(); }}
+          onTouchMove={markScrollIntent}
+          onKeyDown={(e) => { if (["ArrowUp", "PageUp", "Home"].includes(e.key)) markScrollIntent(); }}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
+        >
           {messages.length === 0 ? (
             /* ── Welcome screen: greeting sits directly above the composer ── */
             <div className="flex flex-col items-center justify-end min-h-full px-4 pb-5 sm:pb-7 pt-10">
@@ -1768,7 +1895,7 @@ export default function Home() {
             </div>
           ) : (
             /* ── Conversation ── */
-            <div className="max-w-[760px] mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-5 sm:space-y-6">
+            <div ref={scrollContentRef} className="max-w-[760px] mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-5 sm:space-y-6">
               {messages.map((m) => (
                 <div key={m.id} className={`flex gap-2.5 sm:gap-4 ${m.role === "user" ? "flex-row-reverse" : ""}`}>
                   {/* Only the assistant gets a mark; your own messages are just the bubble */}
@@ -1838,6 +1965,7 @@ export default function Home() {
                     ) : (
                       <div className="text-neutral-800 dark:text-neutral-100 text-[15px] leading-[1.7] group">
                         <MessageContent
+                          live={isLoading && m.id === messages[messages.length - 1]?.id}
                           content={m.parts.filter(p => p.type === "text").map(p => p.type === "text" ? p.text : "").join("")}
                           // Only the latest reply can be answered, and only once it has finished.
                           onAnswer={m.id === messages[messages.length - 1]?.id && !isLoading ? answerQuestions : undefined}
@@ -1865,8 +1993,26 @@ export default function Home() {
                   <span className="thinking-dot w-3 h-3 rounded-full bg-neutral-800 dark:bg-white" />
                 </div>
               )}
-              <div ref={messagesEndRef} />
+              {/* A reply that never came or was cut off: say so, and offer to ask again. */}
+              {replyInterrupted && (
+                <div className="flex items-center gap-3 rounded-xl border border-amber-200 dark:border-amber-500/25 bg-amber-50 dark:bg-amber-500/10 px-3.5 py-2.5 text-[13px] text-amber-800 dark:text-amber-200" role="status">
+                  <span className="flex-1">{lastMessage?.role === "user" ? "This message did not get a reply." : "This reply stopped before it was finished."}</span>
+                  <button onClick={regenerateLast} className="flex items-center gap-1.5 shrink-0 rounded-lg px-2.5 py-1 font-medium bg-amber-100 dark:bg-amber-500/20 hover:bg-amber-200 dark:hover:bg-amber-500/30 transition-colors">
+                    <RefreshCw className="w-3.5 h-3.5" /> Try again
+                  </button>
+                </div>
+              )}
             </div>
+          )}
+        </div>
+          {showJump && hasMessages && (
+            <button
+              onClick={scrollToBottom}
+              aria-label="Go to the latest message"
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 w-9 h-9 rounded-full flex items-center justify-center bg-white dark:bg-ink-750 border border-neutral-200 dark:border-white/[0.12] shadow-md text-neutral-600 dark:text-white/70 hover:bg-neutral-50 dark:hover:bg-ink-850 transition-colors"
+            >
+              <ArrowDown className="w-4 h-4" />
+            </button>
           )}
         </div>
 
@@ -2035,6 +2181,16 @@ export default function Home() {
                   </button>
 
 
+                  {isLoading ? (
+                  <button
+                    onClick={() => { void stop(); }}
+                    className="w-8 h-8 rounded-full flex items-center justify-center bg-neutral-900 dark:bg-white hover:opacity-85 transition-opacity"
+                    aria-label="Stop writing"
+                    title="Stop"
+                  >
+                    <Square className="w-3 h-3 text-white dark:text-neutral-900" fill="currentColor" />
+                  </button>
+                  ) : (
                   <button
                     onClick={handleSend}
                     disabled={(!input.trim() && attachments.length === 0) || isLoading}
@@ -2047,6 +2203,7 @@ export default function Home() {
                   >
                     <ArrowUp className={`w-4 h-4 ${(input.trim() || attachments.length > 0) && !isLoading ? "text-white" : "text-neutral-400 dark:text-white/30"}`} strokeWidth={2.25} />
                   </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -2081,7 +2238,7 @@ export default function Home() {
                 <button
                   key={label}
                   title={desc}
-                  onClick={() => { const id = Date.now().toString(); setSessions((p) => [{ id, title: prompt.slice(0, 40) }, ...p]); setActiveSession(id); sendMessage({ text: prompt }); }}
+                  onClick={() => { const id = Date.now().toString(); setSessions((p) => [{ id, title: prompt.slice(0, 40) }, ...p]); setActive(id); sendMessage({ text: prompt }); }}
                   className="flex-shrink-0 flex items-center gap-2 pl-3 pr-3.5 py-2 rounded-full border border-neutral-200 dark:border-white/[0.09] text-[13px] text-neutral-600 dark:text-white/65 hover:bg-neutral-100 dark:hover:bg-white/[0.06] hover:text-neutral-900 dark:hover:text-white active:scale-[0.98] transition-colors"
                 >
                   <Icon className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
