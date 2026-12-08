@@ -53,6 +53,13 @@ export default function UpgradePage() {
   const router = useRouter();
   const [success, setSuccess] = useState(false);
   const [billing, setBilling] = useState<BillingPlan>("yearly");
+  // The limit popup passes the plan the user picked there.
+  useEffect(() => {
+    const picked = new URLSearchParams(window.location.search).get("plan");
+    if (picked !== "monthly") return;
+    const t = setTimeout(() => setBilling("monthly"), 0);
+    return () => clearTimeout(t);
+  }, []);
   const { user, loading, setShowLogin } = useAuth();
 
   // The signed-in user's plan, so Pro members see their status instead of a pay button.

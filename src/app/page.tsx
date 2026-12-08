@@ -423,6 +423,7 @@ export default function Home() {
 
   // ── Message limits ──
   const [showLimitModal, setShowLimitModal] = useState<"login" | "upgrade" | null>(null);
+  const [limitBilling, setLimitBilling] = useState<"monthly" | "yearly">("yearly");
   // Why the last message was not answered, shown above the composer until the next send.
   const [chatError, setChatError] = useState<string | null>(null);
   const [msgLimitResetAt, setMsgLimitResetAt] = useState<number | null>(null);
@@ -2488,25 +2489,33 @@ export default function Home() {
                   Upgrade to <span className="font-semibold text-brand-600 dark:text-brand-400">tatAI Pro</span> for unlimited messages and tatAI Max.
                 </p>
               )}
-              <div className="w-full mt-3 grid grid-cols-2 gap-2 text-left">
-                <div className="rounded-xl border border-neutral-200 dark:border-white/[0.08] p-3">
-                  <p className="text-[11px] text-neutral-400 mb-1">Monthly</p>
-                  <p className="text-lg font-bold text-neutral-900 dark:text-white">$9.99<span className="text-xs font-medium text-neutral-400">/mo</span></p>
-                </div>
-                <div className="rounded-xl border border-brand-300 dark:border-brand-500/40 bg-brand-50 dark:bg-brand-500/10 p-3 relative">
-                  <span className="absolute -top-2 right-2 text-[10px] font-bold bg-emerald-500 text-white px-1.5 py-0.5 rounded-full">SAVE 33%</span>
-                  <p className="text-[11px] text-brand-600 dark:text-brand-300 mb-1">Yearly</p>
-                  <p className="text-lg font-bold text-neutral-900 dark:text-white">$79.99<span className="text-xs font-medium text-neutral-400">/yr</span></p>
-                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">Only $6.67/mo</p>
-                </div>
+              <div className="w-full mt-3 grid grid-cols-2 gap-2 text-left" role="radiogroup" aria-label="Billing">
+                {(["monthly", "yearly"] as const).map((b) => {
+                  const on = limitBilling === b;
+                  return (
+                    <button
+                      key={b}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => setLimitBilling(b)}
+                      className={`rounded-xl border p-3 relative text-left transition-colors cursor-pointer ${on ? "border-brand-500 dark:border-brand-400 bg-brand-50 dark:bg-brand-500/10 ring-1 ring-brand-500/40" : "border-neutral-200 dark:border-white/[0.08] hover:border-neutral-300 dark:hover:border-white/20"}`}
+                    >
+                      {b === "yearly" && <span className="absolute -top-2 right-2 text-[10px] font-bold bg-emerald-500 text-white px-1.5 py-0.5 rounded-full">SAVE 33%</span>}
+                      <p className={`text-[11px] mb-1 ${on ? "text-brand-600 dark:text-brand-300" : "text-neutral-400"}`}>{b === "yearly" ? "Yearly" : "Monthly"}</p>
+                      <p className="text-lg font-bold text-neutral-900 dark:text-white">{b === "yearly" ? "$79.99" : "$9.99"}<span className="text-xs font-medium text-neutral-400">{b === "yearly" ? "/yr" : "/mo"}</span></p>
+                      {b === "yearly" && <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">Only $6.67/mo</p>}
+                    </button>
+                  );
+                })}
               </div>
             </div>
             <div className="flex flex-col gap-2">
               <button
-                onClick={() => { setShowLimitModal(null); router.push("/upgrade"); }}
+                onClick={() => { setShowLimitModal(null); router.push(`/upgrade?plan=${limitBilling}`); }}
                 className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 transition-colors"
               >
-                Upgrade to Pro — best value yearly
+                {limitBilling === "yearly" ? "Upgrade to Pro — $79.99 a year" : "Upgrade to Pro — $9.99 a month"}
               </button>
               {msgLimitResetAt && (
                 <button
