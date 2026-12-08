@@ -143,7 +143,7 @@ export function UsageStorage({ user }: { user: User }) {
           const keys: string[] = [];
           for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
-            if (key && (key === `tatai_sessions_${user.uid}` || key.startsWith(`tatai_msgs_${user.uid}_`))) keys.push(key);
+            if (key && (key === `tatai_sessions_${user.uid}` || key.startsWith(`tatai_msgs_${user.uid}_`) || key.startsWith("tatai_edit_"))) keys.push(key);
           }
           keys.forEach((key) => localStorage.removeItem(key));
         } catch { /* storage blocked */ }

@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { creationId, saveCreation } from "@/lib/library";
-import { Check, ChevronLeft, ChevronRight, Code2, Copy, Download, ExternalLink, Eye, FileCode2, LayoutGrid, Loader2, Maximize2, Minus, PanelRight, Plus, X } from "lucide-react";
+import { EditCanvas, useEdits } from "@/components/EditCanvas";
+import { Check, ChevronLeft, ChevronRight, Code2, Copy, Download, ExternalLink, Eye, FileCode2, LayoutGrid, Loader2, Maximize2, Minus, MousePointerClick, PanelRight, Plus, X } from "lucide-react";
 
 /**
  * A multi-file project written by the assistant (index.html, styles.css,
@@ -423,7 +424,14 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
   const openId = usePanel();
   const inPanel = mode === "panel";
   const project = projects.get(id.trim());
-  const files = useMemo(() => project?.files ?? [], [project]);
+  const edits = useEdits(id.trim());
+  // A finished project is shown with the changes made on the canvas.
+  const files = useMemo(() => {
+    const list = project?.files ?? [];
+    if (!list.length || !list.every((f) => f.done)) return list;
+    return list.map((f) => (edits[f.path] !== undefined ? { ...f, code: edits[f.path] } : f));
+  }, [project, edits]);
+  const edited = Object.keys(edits).length > 0;
   const pages = files.filter((f) => /\.html?$/.test(f.path));
   const entry = pages.find((f) => /(^|\/)index\.html?$/.test(f.path))?.path ?? pages[0]?.path ?? "";
   const complete = files.length > 0 && files.every((f) => f.done);
@@ -437,6 +445,8 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
   const [page, setPage] = useState(entry);
   const [full, setFull] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editRun, setEditRun] = useState(0);
   const frame = useRef<HTMLIFrameElement>(null);
   const fullFrame = useRef<HTMLIFrameElement>(null);
 
@@ -470,6 +480,18 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
   }, [complete, interrupted, id]);
 
   if (!project) return null;
+
+  const shownPage = files.some((f) => f.path === page) ? page : entry;
+  const canEdit = complete && !interrupted && !!entry && !design && !built;
+  const toggleEdit = () => {
+    if (editing && edited) {
+      // Keep the edited version in the library as well.
+      const plain = files.map(({ path, lang, code }) => ({ path, lang, code }));
+      void saveCreation({ id: creationId("site", plain.map((f) => f.path + f.code).join("\n")), kind: "site", title, files: plain });
+    }
+    if (!editing) setView("preview");
+    setEditing(!editing);
+  };
 
   const tab = (active: boolean) =>
     `flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
@@ -530,6 +552,12 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> {design ? "Designing" : "Writing"} {writing?.path.split("/").pop() ?? "files"}
             </span>
           )}
+          {canEdit && (
+            <button onClick={toggleEdit} aria-pressed={editing} className={`ml-1 flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${editing ? "bg-brand-500 text-white hover:bg-brand-600" : "text-neutral-600 dark:text-white/70 hover:bg-neutral-200 dark:hover:bg-white/[0.08]"}`} title={editing ? "Finish editing" : "Click on the page to change text, fonts, colours and pictures"}>
+              <MousePointerClick className="w-3.5 h-3.5" /> {editing ? "Done" : "Edit"}
+            </button>
+          )}
+          {edited && !editing && <span className="text-[11.5px] text-brand-600 dark:text-brand-300 shrink-0">Edited</span>}
           {interrupted && (
             <span className="ml-1 text-xs text-amber-600 dark:text-amber-400 truncate" role="status" title="The reply stopped before every file was finished. Ask again to get the full version.">
               Stopped early
@@ -556,6 +584,18 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
               </li>
             ))}
           </ul>
+        ) : canEdit && editing && view === "preview" ? (
+          <EditCanvas
+            key={`${shownPage}:${editRun}`}
+            id={id.trim()}
+            page={shownPage}
+            files={files}
+            title={title}
+            edited={edits[shownPage] !== undefined}
+            build={bundle}
+            onRestart={() => setEditRun((n) => n + 1)}
+            className={inPanel ? "flex-1 min-h-0" : "h-[540px]"}
+          />
         ) : complete && view === "preview" && entry && !built ? (
           <iframe ref={frame} srcDoc={doc} title={title} sandbox="allow-scripts allow-forms allow-modals" className={`block w-full border-0 bg-white ${inPanel ? "flex-1 min-h-0" : "h-[540px]"}`} />
         ) : (
