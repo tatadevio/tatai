@@ -19,13 +19,13 @@ const FREE_FEATURES = [
   "10 messages every 5 hours",
   "Zara and Nova models",
   "File and image uploads, web browsing",
-  "15 images and 1 video a day",
+  "8 images and 1 video a day",
 ];
 
 const PRO_FEATURES = [
   "Unlimited messages",
   "Orion, the deep reasoning model",
-  "150 images a day",
+  "100 images a day",
   "20 videos a day",
 ];
 
@@ -34,7 +34,7 @@ const COMPARE: [string, string | null, string | null][] = [
   ["Messages", "10 every 5 hours", "Unlimited*"],
   ["Models", "Zara, Nova", "Zara, Nova, Orion"],
   ["Orion deep reasoning", null, "Included"],
-  ["Images", "15 a day", "150 a day"],
+  ["Images", "8 a day", "100 a day"],
   ["Videos (5 or 10 seconds)", "1 a day", "20 a day"],
   ["File and image uploads, web browsing", "Included", "Included"],
 ];

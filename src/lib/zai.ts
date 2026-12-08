@@ -84,3 +84,75 @@ export async function remember(key: string, value: unknown, ttlSeconds: number) 
   if (!redis) return;
   await redis.set(key, value, { ex: ttlSeconds });
 }
+
+// ── OpenAI images: the dependable path when Z.ai is unavailable ────────────
+
+/** Image models to try, in order. Set OPENAI_IMAGE_MODEL to put another one first. */
+const OPENAI_IMAGE_MODELS = [
+  ...(process.env.OPENAI_IMAGE_MODEL ? [process.env.OPENAI_IMAGE_MODEL.trim()] : []),
+  "gpt-image-2.6-flare",
+  "gpt-image-2",
+];
+
+/** Map a requested size onto the three shapes the OpenAI image models offer. */
+function openAiSize(size: string): "1024x1024" | "1536x1024" | "1024x1536" {
+  const [w, h] = size.split("x").map(Number);
+  if (!w || !h || Math.abs(w - h) < 64) return "1024x1024";
+  return w > h ? "1536x1024" : "1024x1536";
+}
+
+/**
+ * Create an image with OpenAI and return the file itself (these models do not
+ * give a lasting link). `quality` trades cost for detail: low is about a cent.
+ */
+export async function generateImageOpenAI(
+  prompt: string,
+  size: string,
+  quality: "low" | "medium",
+  models: string[] = OPENAI_IMAGE_MODELS,
+): Promise<{ data: Buffer; mime: string }> {
+  const key = (process.env.OPENAI_API_KEY ?? "").trim();
+  if (!key) throw new Error("openai_not_configured");
+  const model = models[0];
+  const res = await fetch("https://api.openai.com/v1/images/generations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model, prompt, size: openAiSize(size), quality, output_format: "webp", output_compression: 85, n: 1 }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const message = String(body?.error?.message || `openai_http_${res.status}`);
+    // Model names change over time: if this one is gone, try the next.
+    if (/does not exist|not found|invalid model/i.test(message) && models.length > 1) {
+      return generateImageOpenAI(prompt, size, quality, models.slice(1));
+    }
+    throw new Error(message);
+  }
+  const b64 = body?.data?.[0]?.b64_json;
+  if (typeof b64 !== "string") throw new Error("no_image_returned");
+  return { data: Buffer.from(b64, "base64"), mime: "image/webp" };
+}
+
+/** Keep a generated file so the chat can show it again later. Returns its id, or null if it could not be stored. */
+export async function storeImage(file: { data: Buffer; mime: string }, ttlSeconds: number): Promise<string | null> {
+  const redis = getRedis();
+  if (!redis) return null;
+  const id = createHash("sha256").update(file.data).digest("hex").slice(0, 32);
+  try {
+    await redis.set(`genimg:${id}`, `${file.mime};${file.data.toString("base64")}`, { ex: ttlSeconds });
+    return id;
+  } catch (e) {
+    console.error("could not store generated image:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+export async function loadImage(id: string): Promise<{ data: Buffer; mime: string } | null> {
+  const redis = getRedis();
+  if (!redis) return null;
+  const raw = await redis.get<string>(`genimg:${id}`);
+  if (typeof raw !== "string") return null;
+  const cut = raw.indexOf(";");
+  if (cut < 0) return null;
+  return { mime: raw.slice(0, cut), data: Buffer.from(raw.slice(cut + 1), "base64") };
+}
