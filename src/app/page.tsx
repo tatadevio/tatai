@@ -17,6 +17,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { TataILogo } from "@/components/Logo";
 import { CodeBlock } from "@/components/CodeBlock";
+import { QuestionCard } from "@/components/QuestionCard";
+import { ImageCard, VideoCard, setMediaAuth } from "@/components/MediaCard";
 import { useAuth } from "@/context/AuthContext";
 import { useTranslation } from "@/hooks/useTranslation";
 
@@ -163,7 +165,7 @@ function MessageActions({ text, onRegenerate, isLast, sessionId, getMessages }: 
   );
 }
 
-function MessageContent({ content }: { content: string }) {
+function MessageContent({ content, onAnswer }: { content: string; onAnswer?: (text: string) => void }) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
@@ -179,6 +181,11 @@ function MessageContent({ content }: { content: string }) {
           const isBlock = className?.includes("language-");
           if (isBlock) {
             const lang = className?.replace("language-", "") ?? "";
+            // The assistant's clarifying questions arrive as a `questions` block: show them as a card to click.
+            if (lang === "questions") return <QuestionCard raw={String(children).trim()} onAnswer={onAnswer} />;
+            // Media the assistant creates: an `image` or `video` block with the request as JSON.
+            if (lang === "image") return <ImageCard raw={String(children).trim()} />;
+            if (lang === "video") return <VideoCard raw={String(children).trim()} />;
             return <CodeBlock lang={lang}>{String(children).trim()}</CodeBlock>;
           }
           return <code className="font-mono text-[12.5px] bg-neutral-100 dark:bg-white/[0.09] px-1.5 py-[2px] rounded-md text-brand-600 dark:text-brand-400 border border-neutral-200/60 dark:border-white/[0.07]">{children}</code>;
@@ -324,6 +331,8 @@ export default function Home() {
 
   // ── Message limits ──
   const [showLimitModal, setShowLimitModal] = useState<"login" | "upgrade" | null>(null);
+  // Why the last message was not answered, shown above the composer until the next send.
+  const [chatError, setChatError] = useState<string | null>(null);
   const [msgLimitResetAt, setMsgLimitResetAt] = useState<number | null>(null);
 
   // ── Image generation loading ──
@@ -543,9 +552,41 @@ export default function Home() {
         language: chatLanguage,
       },
     }),
+    // The server can refuse a message (limit reached, sign-in expired, outage).
+    // Without this the message just sat there with no reply and no explanation.
+    onError: (err) => {
+      const detail = String(err?.message ?? "");
+      if (detail.includes("guest_limit_reached")) {
+        setShowLimitModal("login");
+      } else if (detail.includes("free_limit_reached")) {
+        setShowLimitModal("upgrade");
+      } else if (detail.includes("invalid_token") || detail.includes("unauthorized")) {
+        setChatError("Your sign-in has expired. Sign in again, then resend your message.");
+      } else if (detail.includes("rate_limited")) {
+        setChatError("Too many messages in a short time. Wait a minute, then try again.");
+      } else if (detail.includes("payload_too_large") || detail.includes("invalid_messages")) {
+        setChatError("This chat has grown too large to send. Start a new chat.");
+      } else {
+        setChatError("The message was not sent. Check your connection and try again.");
+      }
+    },
   });
 
+  // Image and video requests carry the signed-in user's token.
+  useEffect(() => {
+    setMediaAuth(() => authTokenRef.current);
+  }, []);
+
+  // Stable callback for question cards (a new function each render would re-render every reply).
+  const sendMessageRef = useRef(sendMessage);
+  sendMessageRef.current = sendMessage;
+  const answerQuestions = useCallback((text: string) => { void sendMessageRef.current({ text }); }, []);
+
   const isLoading = status === "streaming" || status === "submitted";
+  // A new attempt clears the previous error.
+  useEffect(() => {
+    if (status === "submitted") setChatError(null);
+  }, [status]);
 
   // Auto-save conversation to Redis after each message
   useEffect(() => {
@@ -1010,13 +1051,6 @@ export default function Home() {
     return `${minutes} minute${minutes !== 1 ? "s" : ""}`;
   }
 
-  function isImageRequest(text: string): boolean {
-    const lower = text.toLowerCase();
-    const imageWords = ["image", "picture", "photo", "logo", "illustration", "drawing", "artwork", "portrait", "banner", "poster", "icon", "wallpaper", "avatar", "thumbnail", "sketch", "painting", "meme", "graphic"];
-    const actionWords = ["generate", "create", "make", "draw", "design", "paint", "illustrate", "show me", "give me"];
-    return imageWords.some(w => lower.includes(w)) && actionWords.some(w => lower.includes(w));
-  }
-
   function generateFromPrompt(prompt: string) {
     if (isGeneratingImage || isLoading) return;
     setIsGeneratingImage(true);
@@ -1056,12 +1090,10 @@ export default function Home() {
 
     const text = input.trim();
 
-    // Auto-detect image generation requests from natural language
-    if (text && attachments.length === 0 && isImageRequest(text)) {
-      if (!checkMsgLimit()) return;
-      generateFromPrompt(text);
-      return;
-    }
+    // Image requests go to the assistant like everything else. It used to be
+    // detected here by keyword and the raw words ("make for me logo") were sent
+    // straight to the image generator, which produced nonsense. The assistant
+    // now asks what is needed and writes a proper image prompt itself.
 
     if (!checkMsgLimit()) return;
     const titleText = text || (attachments[0]?.name ?? "File upload");
@@ -1778,7 +1810,11 @@ export default function Home() {
                       </div>
                     ) : (
                       <div className="text-neutral-800 dark:text-neutral-100 text-[15px] leading-[1.7] group">
-                        <MessageContent content={m.parts.filter(p => p.type === "text").map(p => p.type === "text" ? p.text : "").join("")} />
+                        <MessageContent
+                          content={m.parts.filter(p => p.type === "text").map(p => p.type === "text" ? p.text : "").join("")}
+                          // Only the latest reply can be answered, and only once it has finished.
+                          onAnswer={m.id === messages[messages.length - 1]?.id && !isLoading ? answerQuestions : undefined}
+                        />
                         <MessageActions
                           text={m.parts.filter(p => p.type === "text").map(p => p.type === "text" ? p.text : "").join("")}
                           isLast={m.id === messages[messages.length - 1]?.id}
@@ -1810,6 +1846,14 @@ export default function Home() {
         {/* ── Input bar ── */}
         <div className={`px-3 sm:px-4 pt-2 ${messages.length === 0 ? "pb-3" : "pb-4 sm:pb-6"}`}>
           <div className="max-w-[760px] mx-auto">
+            {chatError && (
+              <div role="alert" className="mb-2 flex items-start gap-2 rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-3.5 py-2.5 text-[13px] text-red-700 dark:text-red-200">
+                <span className="flex-1">{chatError}</span>
+                <button onClick={() => setChatError(null)} aria-label="Dismiss" className="text-red-400 hover:text-red-600 dark:hover:text-red-100">
+                  <XIcon className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <div className="bg-white dark:bg-ink-750 border border-neutral-200 dark:border-white/[0.08] rounded-[26px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_-12px_rgba(0,0,0,0.12)] dark:shadow-none focus-within:border-neutral-300 dark:focus-within:border-white/[0.16] transition-colors overflow-hidden">
 
               {/* Attachment previews */}

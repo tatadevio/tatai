@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
-import { Sparkles, Check, Zap, ArrowLeft, Shield, Infinity, Crown, LogIn } from "lucide-react";
+import { Check, ArrowLeft, Crown, LogIn, Minus } from "lucide-react";
 import { TataILogo } from "@/components/Logo";
 import { useAuth } from "@/context/AuthContext";
 import type { BillingPlan } from "@/components/PayPalBox";
@@ -17,18 +17,26 @@ const PayPalBox = dynamic(() => import("@/components/PayPalBox"), {
 
 const FREE_FEATURES = [
   "10 messages every 5 hours",
-  "tatAI Zara & Nova models",
-  "File & image uploads",
-  "Web browsing",
+  "Zara and Nova models",
+  "File and image uploads, web browsing",
+  "15 images and 1 video a day",
 ];
 
 const PRO_FEATURES = [
-  { text: "Unlimited messages", icon: Infinity },
-  { text: "tatAI Orion — deep reasoning", icon: Crown },
-  { text: "Faster responses", icon: Zap },
-  { text: "Priority support", icon: Shield },
-  { text: "All future features", icon: Sparkles },
-  { text: "Cancel anytime", icon: Check },
+  "Unlimited messages",
+  "Orion, the deep reasoning model",
+  "150 images a day",
+  "20 videos a day",
+];
+
+/** Free and Pro side by side. `null` means not included. */
+const COMPARE: [string, string | null, string | null][] = [
+  ["Messages", "10 every 5 hours", "Unlimited*"],
+  ["Models", "Zara, Nova", "Zara, Nova, Orion"],
+  ["Orion deep reasoning", null, "Included"],
+  ["Images", "15 a day", "150 a day"],
+  ["Videos (5 or 10 seconds)", "1 a day", "20 a day"],
+  ["File and image uploads, web browsing", "Included", "Included"],
 ];
 
 interface Account {
@@ -46,6 +54,16 @@ export default function UpgradePage() {
   // The signed-in user's plan, so Pro members see their status instead of a pay button.
   const [account, setAccount] = useState<Account | null>(null);
   const [cancelState, setCancelState] = useState<"idle" | "working" | "error">("idle");
+  // true = auto-renewing subscription, false = one prepaid period, null = not known yet.
+  const [renewing, setRenewing] = useState<boolean | null>(null);
+  useEffect(() => {
+    let stale = false;
+    fetch("/api/paypal/config")
+      .then((r) => r.json())
+      .then((d) => { if (!stale) setRenewing(!!d?.subscriptions); })
+      .catch(() => {});
+    return () => { stale = true; };
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -137,194 +155,219 @@ export default function UpgradePage() {
   }, [user]);
 
   const price = billing === "yearly" ? "79.99" : "9.99";
-  const period = billing === "yearly" ? "/ year" : "/ month";
-  const perMonth = billing === "yearly" ? "$6.67/mo" : null;
+  const period = billing === "yearly" ? "a year" : "a month";
+
+  const faq: [string, string][] = [
+    [
+      "How do I pay?",
+      "With PayPal, or with a card through PayPal. Paying by card does not need a PayPal account.",
+    ],
+    renewing
+      ? [
+          "How do I cancel?",
+          "Open this page while signed in and choose Cancel subscription. You keep Pro until the end of the period you already paid for.",
+        ]
+      : [
+          "What happens when the period ends?",
+          "Your account goes back to Free and nothing is charged again. You can buy another period at any time, and time you have left is kept.",
+        ],
+  ];
 
   return (
-    <div className="min-h-screen bg-neutral-50 dark:bg-ink-950 flex flex-col">
-      <header className="flex items-center gap-3 px-6 py-4 border-b border-neutral-200 dark:border-white/[0.06] bg-white dark:bg-ink-900">
-        <button onClick={() => router.push("/")} className="flex items-center gap-2 text-neutral-500 dark:text-white/40 hover:text-neutral-800 dark:hover:text-white transition-colors text-sm">
+    <div className="min-h-screen bg-white dark:bg-ink-950 text-neutral-900 dark:text-white">
+      <header className="flex items-center px-4 sm:px-6 h-14 border-b border-neutral-200/70 dark:border-white/[0.06]">
+        <button
+          onClick={() => router.push("/")}
+          className="flex items-center gap-2 text-sm text-neutral-500 dark:text-white/50 hover:text-neutral-900 dark:hover:text-white transition-colors w-20"
+        >
           <ArrowLeft className="w-4 h-4" />
           Back
         </button>
         <div className="flex items-center gap-2 mx-auto">
-          <TataILogo className="w-7 h-7" />
-          <span className="font-bold text-neutral-900 dark:text-white tracking-tight">tatAI</span>
+          <TataILogo className="w-6 h-6" />
+          <span className="font-semibold tracking-tight">tatAI</span>
         </div>
-        <div className="w-14" />
+        <div className="w-20" />
       </header>
 
-      <div className="flex-1 flex items-center justify-center p-4 sm:p-6">
-        <div className="w-full max-w-3xl">
-          {success ? (
-            <div className="text-center py-20">
-              <div className="w-20 h-20 rounded-3xl bg-gradient-to-br from-green-400 to-emerald-500 flex items-center justify-center mx-auto mb-6 shadow-2xl shadow-green-500/30">
-                <Check className="w-10 h-10 text-white" />
-              </div>
-              <h2 className="text-3xl font-bold text-neutral-900 dark:text-white mb-3">Welcome to Pro!</h2>
-              <p className="text-neutral-500 dark:text-white/40 text-[15px]">You now have unlimited access to tatAI.</p>
-              <p className="text-neutral-400 dark:text-white/25 text-sm mt-2">Redirecting you back…</p>
-            </div>
-          ) : (
-            <>
-              <div className="text-center mb-8">
-                <div className="inline-flex items-center gap-2 bg-brand-50 dark:bg-brand-500/10 border border-brand-100 dark:border-brand-500/20 rounded-full px-4 py-1.5 mb-5">
-                  <Crown className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
-                  <span className="text-brand-600 dark:text-brand-400 text-sm font-medium">Start earning with Pro</span>
-                </div>
-                <h1 className="text-[32px] sm:text-[38px] font-bold text-neutral-900 dark:text-white mb-3 tracking-tight">
-                  Unlock the full power of tatAI
-                </h1>
-                <p className="text-neutral-500 dark:text-white/40 text-[15px] max-w-md mx-auto mb-6">
-                  Unlimited messages, Orion deep reasoning, and priority support.
-                </p>
-
-                {/* Billing toggle */}
-                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-neutral-100 dark:bg-white/[0.06] border border-neutral-200 dark:border-white/[0.08]">
-                  <button
-                    onClick={() => setBilling("monthly")}
-                    className={`px-4 py-2 rounded-full text-sm font-medium transition-all ${
-                      billing === "monthly"
-                        ? "bg-white dark:bg-white/10 text-neutral-900 dark:text-white shadow-sm"
-                        : "text-neutral-500 dark:text-white/40 hover:text-neutral-700 dark:hover:text-white/70"
-                    }`}
-                  >
-                    Monthly
-                  </button>
-                  <button
-                    onClick={() => setBilling("yearly")}
-                    className={`px-4 py-2 rounded-full text-sm font-medium transition-all flex items-center gap-2 ${
-                      billing === "yearly"
-                        ? "bg-white dark:bg-white/10 text-neutral-900 dark:text-white shadow-sm"
-                        : "text-neutral-500 dark:text-white/40 hover:text-neutral-700 dark:hover:text-white/70"
-                    }`}
-                  >
-                    Yearly
-                    <span className="text-[10px] font-bold uppercase tracking-wide bg-emerald-500 text-white px-1.5 py-0.5 rounded-full">
-                      Save 33%
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Free */}
-                <div className="bg-white dark:bg-white/[0.03] border border-neutral-200 dark:border-white/[0.08] rounded-3xl p-6 sm:p-7">
-                  <p className="text-neutral-400 dark:text-white/40 text-xs font-semibold uppercase tracking-widest mb-3">Free</p>
-                  <div className="flex items-end gap-1.5 mb-6">
-                    <span className="text-4xl font-bold text-neutral-900 dark:text-white">$0</span>
-                    <span className="text-neutral-400 dark:text-white/30 text-sm mb-1.5">/ month</span>
-                  </div>
-                  <ul className="space-y-3 mb-8">
-                    {FREE_FEATURES.map((f) => (
-                      <li key={f} className="flex items-center gap-3 text-sm text-neutral-500 dark:text-white/50">
-                        <div className="w-5 h-5 rounded-full border border-neutral-200 dark:border-white/[0.12] flex items-center justify-center flex-shrink-0">
-                          <Check className="w-3 h-3" />
-                        </div>
-                        {f}
-                      </li>
-                    ))}
-                  </ul>
-                  <button
-                    onClick={() => router.push("/")}
-                    className="w-full py-3 rounded-xl border border-neutral-200 dark:border-white/[0.1] text-neutral-400 dark:text-white/40 text-sm font-medium hover:bg-neutral-50 dark:hover:bg-white/[0.04] transition-colors"
-                  >
-                    Current plan
-                  </button>
-                </div>
-
-                {/* Pro */}
-                <div className="relative bg-gradient-to-b from-brand-600 to-brand-700 dark:from-brand-500/[0.12] dark:to-brand-500/[0.06] border border-brand-600/50 dark:border-brand-500/30 rounded-3xl p-6 sm:p-7 overflow-hidden">
-                  <div className="absolute -top-px left-8 right-8 h-px bg-gradient-to-r from-transparent via-white/30 dark:via-brand-500/50 to-transparent" />
-                  <div className="absolute top-4 right-4">
-                    <span className="inline-flex items-center gap-1 bg-white/20 dark:bg-gradient-to-r dark:from-brand-600 dark:to-brand-600 text-white text-[11px] font-bold px-2.5 py-1 rounded-full shadow-lg">
-                      <Zap className="w-3 h-3" /> {billing === "yearly" ? "BEST VALUE" : "POPULAR"}
-                    </span>
-                  </div>
-
-                  <p className="text-white/60 dark:text-brand-400 text-xs font-semibold uppercase tracking-widest mb-3">Pro</p>
-                  <div className="flex items-end gap-1.5 mb-1">
-                    <span className="text-4xl font-bold text-white">${price}</span>
-                    <span className="text-white/60 text-sm mb-1.5">{period}</span>
-                  </div>
-                  {perMonth && (
-                    <p className="text-emerald-300 dark:text-emerald-400 text-xs font-medium mb-5">
-                      Only {perMonth} · save $40 vs monthly
-                    </p>
-                  )}
-                  {!perMonth && <div className="mb-5" />}
-
-                  <ul className="space-y-3 mb-7">
-                    {PRO_FEATURES.map(({ text, icon: Icon }) => (
-                      <li key={text} className="flex items-center gap-3 text-sm text-white/90">
-                        <div className="w-5 h-5 rounded-full bg-white/20 dark:bg-brand-500/20 border border-white/30 dark:border-brand-500/30 flex items-center justify-center flex-shrink-0">
-                          <Icon className="w-3 h-3 text-white dark:text-brand-400" />
-                        </div>
-                        {text}
-                      </li>
-                    ))}
-                  </ul>
-
-                  {loading ? (
-                    <div className="w-full h-11 rounded-xl bg-white/30 dark:bg-white/[0.08] animate-pulse" />
-                  ) : isPro ? (
-                    <div className="rounded-xl bg-white/15 dark:bg-white/[0.06] border border-white/25 dark:border-white/[0.1] px-4 py-3.5 text-center">
-                      <p className="text-white text-sm font-semibold flex items-center justify-center gap-2">
-                        <Crown className="w-4 h-4" /> You&apos;re on Pro
-                      </p>
-                      <p className="text-white/70 text-xs mt-1">
-                        {!proUntil
-                          ? "Your Pro access is active."
-                          : renews
-                            ? `Renews automatically on ${proUntil}.`
-                            : `Active until ${proUntil}. It will not renew.`}
-                      </p>
-                      {renews && (
-                        <button
-                          onClick={cancelSubscription}
-                          disabled={cancelState === "working"}
-                          className="mt-2.5 text-xs text-white/70 underline underline-offset-2 hover:text-white disabled:opacity-50"
-                        >
-                          {cancelState === "working" ? "Cancelling…" : "Cancel subscription"}
-                        </button>
-                      )}
-                      {cancelState === "error" && (
-                        <p className="text-red-200 text-xs mt-2">Couldn&apos;t cancel. Please try again or contact support.</p>
-                      )}
-                    </div>
-                  ) : user ? (
-                    <PayPalBox
-                      plan={billing}
-                      onSuccess={() => { setSuccess(true); setTimeout(() => router.push("/"), 2500); }}
-                    />
-                  ) : (
-                    <button
-                      onClick={handleUpgradeClick}
-                      className="w-full py-3.5 rounded-xl bg-white text-brand-700 text-sm font-semibold hover:opacity-90 active:scale-[0.98] transition-all flex items-center justify-center gap-2 shadow-lg"
-                    >
-                      <LogIn className="w-4 h-4" />
-                      Sign in to upgrade
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-center gap-6 mt-8">
-                {[
-                  { icon: Shield, text: "Secure payment via PayPal" },
-                  { icon: Zap, text: "Instant activation" },
-                  { icon: Check, text: "Cancel anytime" },
-                ].map(({ icon: Icon, text }) => (
-                  <div key={text} className="flex items-center gap-2 text-neutral-400 dark:text-white/25 text-xs">
-                    <Icon className="w-3.5 h-3.5" />
-                    {text}
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
+      {success ? (
+        <div className="text-center px-4 py-28">
+          <div className="w-16 h-16 rounded-2xl bg-emerald-500 flex items-center justify-center mx-auto mb-6">
+            <Check className="w-8 h-8 text-white" strokeWidth={2.5} />
+          </div>
+          <h2 className="text-3xl sm:text-4xl font-semibold tracking-tight mb-3">You are on Pro</h2>
+          <p className="text-neutral-500 dark:text-white/50">The message limit is lifted and Orion is unlocked.</p>
+          <p className="text-neutral-400 dark:text-white/30 text-sm mt-2">Taking you back to the chat…</p>
         </div>
-      </div>
+      ) : (
+        <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-12 sm:pt-20 pb-20">
+          <div className="text-center max-w-4xl mx-auto">
+            <h1 className="text-[40px] sm:text-[64px] font-semibold tracking-[-0.035em] leading-[1.02]">Stop counting messages.</h1>
+            <p className="mt-5 text-lg sm:text-xl text-neutral-500 dark:text-white/55 leading-relaxed max-w-2xl mx-auto">
+              Pro removes the message limit, adds Orion for the hard problems, and gives you far more images and
+              videos every day.
+            </p>
+          </div>
+
+          {/* Billing period */}
+          <div className="flex justify-center mt-9">
+            <div role="radiogroup" aria-label="Billing period" className="inline-flex p-1 rounded-full bg-neutral-100 dark:bg-white/[0.06]">
+              {(["monthly", "yearly"] as const).map((b) => (
+                <button
+                  key={b}
+                  role="radio"
+                  aria-checked={billing === b}
+                  onClick={() => setBilling(b)}
+                  className={`px-5 py-2 rounded-full text-sm font-medium transition-colors flex items-center gap-2 ${
+                    billing === b
+                      ? "bg-white dark:bg-white/[0.14] text-neutral-900 dark:text-white shadow-sm"
+                      : "text-neutral-500 dark:text-white/50 hover:text-neutral-800 dark:hover:text-white/80"
+                  }`}
+                >
+                  {b === "monthly" ? "Monthly" : "Yearly"}
+                  {b === "yearly" && <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">Save $40</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Plans */}
+          <div className="grid md:grid-cols-[1fr_1.2fr] gap-5 mt-9 items-stretch">
+            <section className="rounded-3xl border border-neutral-200 dark:border-white/[0.08] p-7 sm:p-9 flex flex-col">
+              <h2 className="text-[17px] font-semibold text-neutral-500 dark:text-white/55">Free</h2>
+              <p className="mt-3 text-[52px] font-semibold tracking-[-0.03em] leading-none">$0</p>
+              <p className="mt-2 text-sm text-neutral-500 dark:text-white/45">What you have now</p>
+              <ul className="mt-7 space-y-3 text-[15px] text-neutral-600 dark:text-white/65 flex-1">
+                {FREE_FEATURES.map((f) => (
+                  <li key={f} className="flex gap-3">
+                    <Check className="w-4 h-4 mt-1 shrink-0 text-neutral-400 dark:text-white/35" />
+                    {f}
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section className="order-first md:order-none rounded-3xl bg-brand-600 dark:bg-brand-500/[0.14] dark:ring-1 dark:ring-brand-400/30 text-white p-7 sm:p-9 flex flex-col">
+              <h2 className="text-[17px] font-semibold text-white/80 dark:text-brand-300 flex items-center gap-2">
+                <Crown className="w-4 h-4" /> Pro
+              </h2>
+              <p className="mt-3 text-[52px] font-semibold tracking-[-0.03em] leading-none">
+                ${price}
+                <span className="text-lg font-medium text-white/60 tracking-normal"> {period}</span>
+              </p>
+              <p className="mt-2 text-sm text-white/70">
+                {billing === "yearly" ? "That is $6.67 a month, $40 less than paying monthly." : "Or $79.99 a year, which saves $40."}
+              </p>
+              <ul className="mt-7 space-y-3 text-[15px] text-white/95 flex-1">
+                {PRO_FEATURES.map((f) => (
+                  <li key={f} className="flex gap-3">
+                    <Check className="w-4 h-4 mt-1 shrink-0 text-white dark:text-brand-300" />
+                    {f}
+                  </li>
+                ))}
+              </ul>
+
+              <div className="mt-8">
+                {loading ? (
+                  <div className="w-full h-12 rounded-xl bg-white/25 dark:bg-white/[0.08] animate-pulse" />
+                ) : isPro ? (
+                  <div className="rounded-xl bg-white/15 dark:bg-white/[0.06] border border-white/25 dark:border-white/[0.1] px-4 py-3.5 text-center">
+                    <p className="text-sm font-semibold">You are on Pro</p>
+                    <p className="text-white/75 text-xs mt-1">
+                      {!proUntil
+                        ? "Your Pro access is active."
+                        : renews
+                          ? `Renews automatically on ${proUntil}.`
+                          : `Active until ${proUntil}. It will not renew.`}
+                    </p>
+                    {renews && (
+                      <button
+                        onClick={cancelSubscription}
+                        disabled={cancelState === "working"}
+                        className="mt-2.5 text-xs text-white/75 underline underline-offset-2 hover:text-white disabled:opacity-50"
+                      >
+                        {cancelState === "working" ? "Cancelling…" : "Cancel subscription"}
+                      </button>
+                    )}
+                    {cancelState === "error" && (
+                      <p className="text-red-200 text-xs mt-2">The subscription was not cancelled. Try again, or contact support.</p>
+                    )}
+                  </div>
+                ) : user ? (
+                  <PayPalBox
+                    plan={billing}
+                    onSuccess={() => { setSuccess(true); setTimeout(() => router.push("/"), 2500); }}
+                  />
+                ) : (
+                  <button
+                    onClick={handleUpgradeClick}
+                    className="w-full py-3.5 rounded-xl bg-white text-brand-700 text-[15px] font-semibold hover:bg-white/90 active:scale-[0.99] transition-all flex items-center justify-center gap-2"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    Sign in to get Pro
+                  </button>
+                )}
+                {!isPro && renewing !== null && (
+                  <p className="mt-3 text-center text-xs text-white/65">
+                    {renewing
+                      ? "Renews automatically. Cancel at any time from this page."
+                      : `One payment for ${billing === "yearly" ? "the year" : "the month"}. It does not renew by itself.`}
+                  </p>
+                )}
+              </div>
+            </section>
+          </div>
+
+          {/* Side by side */}
+          <section className="mt-16 sm:mt-20" aria-labelledby="compare-title">
+            <h2 id="compare-title" className="text-2xl sm:text-3xl font-semibold tracking-tight">Free and Pro, side by side</h2>
+            <div className="mt-6 overflow-x-auto">
+              <table className="w-full min-w-[520px] text-left text-[15px]">
+                <thead>
+                  <tr className="text-sm text-neutral-500 dark:text-white/45">
+                    <th scope="col" className="font-medium py-3 pr-4 w-1/2"><span className="sr-only">Feature</span></th>
+                    <th scope="col" className="font-medium py-3 px-4">Free</th>
+                    <th scope="col" className="font-medium py-3 pl-4 text-brand-600 dark:text-brand-300">Pro</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-200 dark:divide-white/[0.07] border-y border-neutral-200 dark:border-white/[0.07]">
+                  {COMPARE.map(([label, free, pro]) => (
+                    <tr key={label}>
+                      <th scope="row" className="font-normal py-3.5 pr-4 text-neutral-700 dark:text-white/75">{label}</th>
+                      {[free, pro].map((value, i) => (
+                        <td key={i} className={`py-3.5 ${i === 0 ? "px-4 text-neutral-500 dark:text-white/50" : "pl-4 font-medium"}`}>
+                          {value ?? (
+                            <>
+                              <Minus className="w-4 h-4 text-neutral-300 dark:text-white/25" aria-hidden />
+                              <span className="sr-only">Not included</span>
+                            </>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-xs text-neutral-400 dark:text-white/35">
+              *Fair use applies. See the <a href="/terms" className="underline hover:text-neutral-600 dark:hover:text-white/60">Terms</a>.
+            </p>
+          </section>
+
+          {/* Questions */}
+          <section className="mt-16 sm:mt-20 max-w-3xl" aria-labelledby="faq-title">
+            <h2 id="faq-title" className="text-2xl sm:text-3xl font-semibold tracking-tight">Questions</h2>
+            <dl className="mt-6 divide-y divide-neutral-200 dark:divide-white/[0.07] border-y border-neutral-200 dark:border-white/[0.07]">
+              {faq.map(([q, a]) => (
+                <div key={q} className="py-5">
+                  <dt className="font-semibold">{q}</dt>
+                  <dd className="mt-1.5 text-neutral-600 dark:text-white/60 leading-relaxed">{a}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        </main>
+      )}
     </div>
   );
 }

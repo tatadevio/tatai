@@ -1,8 +1,6 @@
 # What `vercel deploy` must NOT upload.
 # When this file exists Vercel ignores .gitignore, so everything that has to
-# stay off the server is listed here. The IDE download in public/downloads is
-# deliberately NOT listed: it is git-ignored (too large for GitHub) but has to
-# be deployed.
+# stay off the server is listed here.
 
 # secrets and local state
 .env
@@ -28,3 +26,7 @@ public-firebase
 docs
 scripts
 .github
+
+# The IDE is not public yet: its pages live in src/app/_ide (not routed) and
+# its download is kept off the server. Remove this line to publish it again.
+public/downloads
