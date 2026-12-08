@@ -69,6 +69,7 @@ type ModelId = typeof TATAI_MODELS[number]["id"];
 /** Requests sent when someone picks a starter in the Library. Short on purpose: the assistant asks for the details. */
 const STARTER_PROMPTS: Record<string, string> = {
   website: "Build a website for me.",
+  design: "Design the screens of an app for me.",
   logo: "Design a logo for me.",
   image: "Create an image for me.",
   slides: "Make a presentation for me.",

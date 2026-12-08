@@ -275,7 +275,7 @@ export function DesignBoard({ id, files, tall }: { id: string; files: ProjectFil
   const fileName = (f: ProjectFile) => (f.path.split("/").pop() ?? "screen.html");
 
   return (
-    <div className={`relative ${tall ? "flex-1 min-h-0" : "h-[560px] max-h-[75vh]"} bg-[#f1f0ed] dark:bg-[#17171a]`}>
+    <div className={`relative ${tall ? "flex-1 min-h-0" : "h-[560px] max-h-[75vh]"} bg-[#f1f0ed] dark:bg-[#17171a]`} style={PLAIN_TEXT}>
       <div
         className="h-full overflow-auto"
         style={{ backgroundImage: "radial-gradient(rgba(125,125,125,0.22) 1px, transparent 1px)", backgroundSize: "18px 18px" }}
@@ -504,7 +504,7 @@ export function ProjectArtifact({ id }: { id: string }) {
       </div>
 
       {full && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-white dark:bg-ink-900">
+        <div className="fixed inset-0 z-50 flex flex-col bg-white dark:bg-ink-900" style={PLAIN_TEXT}>
           <div className="flex items-center justify-between px-4 py-2 border-b border-neutral-200 dark:border-white/[0.08]">
             <span className="text-sm font-semibold text-neutral-800 dark:text-white truncate">{title}</span>
             <button onClick={() => setFull(false)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-white/[0.08]">

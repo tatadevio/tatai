@@ -2,15 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Download, ExternalLink, FileText, Film, Globe, ImageIcon, PenTool, Presentation, Trash2, X } from "lucide-react";
+import { ArrowLeft, Download, ExternalLink, FileText, Film, Globe, ImageIcon, PenTool, Presentation, Smartphone, Trash2, X } from "lucide-react";
 import { TataILogo } from "@/components/Logo";
 import { useAuth } from "@/context/AuthContext";
-import { bundle, zip, type ProjectFile } from "@/components/ProjectArtifact";
+import { DesignBoard, bundle, isDesign, zip, type ProjectFile } from "@/components/ProjectArtifact";
 import { deleteCreation, listCreations, setLibraryAuth, type Creation } from "@/lib/library";
 
 /** What you can start from here. Each opens a new chat with that request. */
 const STARTERS = [
   { key: "website", label: "Website", hint: "Pages, styles and scripts as real files", icon: Globe, tint: "bg-brand-500/15 text-brand-600 dark:text-brand-300" },
+  { key: "design", label: "App design", hint: "Screens of a flow, side by side", icon: Smartphone, tint: "bg-violet-500/15 text-violet-600 dark:text-violet-300" },
   { key: "logo", label: "Logo", hint: "A mark and lettering for your name", icon: PenTool, tint: "bg-rose-500/15 text-rose-600 dark:text-rose-300" },
   { key: "image", label: "Image", hint: "Illustrations, posters, banners", icon: ImageIcon, tint: "bg-amber-500/15 text-amber-600 dark:text-amber-300" },
   { key: "slides", label: "Presentation", hint: "Slides you can click through", icon: Presentation, tint: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300" },
@@ -217,6 +218,8 @@ export default function LibraryPage() {
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={open.url} alt={open.prompt ?? open.title} className="max-w-full max-h-full rounded-xl shadow-2xl" />
             </div>
+          ) : open.kind === "site" && open.files && isDesign(open.files.map((f) => ({ ...f, done: true }))) ? (
+            <DesignBoard id={open.id} files={open.files.map((f) => ({ ...f, done: true }))} tall />
           ) : (
             <iframe srcDoc={documentOf(open)} title={open.title} sandbox="allow-scripts allow-forms allow-modals" className="flex-1 w-full border-0 bg-white" />
           )}
