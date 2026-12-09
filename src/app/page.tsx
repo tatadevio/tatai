@@ -19,7 +19,7 @@ import remarkGfm from "remark-gfm";
 import { TataILogo } from "@/components/Logo";
 import { CodeBlock } from "@/components/CodeBlock";
 import { QuestionCard } from "@/components/QuestionCard";
-import { SharePageButton } from "@/components/SharePageButton";
+import { SharePageButton, signedInHeader } from "@/components/SharePageButton";
 import { ImageCard, VideoCard, setMediaAuth, setMediaSignIn } from "@/components/MediaCard";
 import { ProjectArtifact, extractProject, openPanel, usePanel } from "@/components/ProjectArtifact";
 import { setLibraryAuth } from "@/lib/library";
@@ -454,6 +454,9 @@ export default function Home() {
   // Inline voice-to-text recorder (mic button — separate from full call)
   const [inlineRecording, setInlineRecording] = useState(false);
   const [inlineTranscript, setInlineTranscript] = useState("");
+  const [inlineBusy, setInlineBusy] = useState(false);
+  const [inlineError, setInlineError] = useState("");
+  const inlineCancelledRef = useRef(false);
   const inlineRecorderRef = useRef<MediaRecorder | null>(null);
   const inlineChunksRef = useRef<Blob[]>([]);
   const inlineStreamRef = useRef<MediaStream | null>(null);
@@ -916,34 +919,57 @@ export default function Home() {
       return;
     }
     inlineChunksRef.current = [];
+    inlineCancelledRef.current = false;
     setInlineTranscript("");
+    setInlineError("");
     const recorder = new MediaRecorder(stream);
     inlineRecorderRef.current = recorder;
     recorder.ondataavailable = e => { if (e.data.size > 0) inlineChunksRef.current.push(e.data); };
     recorder.onstop = async () => {
       inlineStreamRef.current?.getTracks().forEach(t => t.stop());
       inlineStreamRef.current = null;
-      const blob = new Blob(inlineChunksRef.current, { type: "audio/webm" });
-      if (blob.size < 1000) return;
+      // Cancelled: throw the recording away instead of sending it.
+      if (inlineCancelledRef.current) return;
+      const blob = new Blob(inlineChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+      if (blob.size < 1000) { setInlineError("Nothing was recorded. Hold on a little longer and try again."); return; }
+      setInlineBusy(true);
       try {
         const form = new FormData();
         form.append("audio", blob, "audio.webm");
-        const res = await fetch("/api/transcribe", { method: "POST", body: form });
-        const { text } = await res.json();
-        if (text?.trim()) setInlineTranscript(text.trim());
-      } catch { /* silent */ }
+        const res = await fetch("/api/transcribe", { method: "POST", body: form, headers: await signedInHeader() });
+        const data = await res.json().catch(() => ({}));
+        const text = typeof data.text === "string" ? data.text.trim() : "";
+        if (inlineCancelledRef.current) return;
+        if (res.ok && text) {
+          // Straight into the message box, after anything already typed.
+          setInput((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text));
+        } else if (res.status === 429) {
+          setInlineError("Voice limit reached for now. Try again later or type your message.");
+        } else if (res.ok) {
+          setInlineError("No speech was heard. Try again a little closer to the microphone.");
+        } else {
+          setInlineError("That recording could not be turned into text. Try again.");
+        }
+      } catch {
+        if (!inlineCancelledRef.current) setInlineError("No connection. Check your internet and try again.");
+      } finally {
+        setInlineBusy(false);
+      }
     };
     recorder.start();
     setInlineRecording(true);
   }
 
   function stopInlineRecording() {
-    inlineRecorderRef.current?.stop();
+    if (inlineRecorderRef.current?.state === "recording") inlineRecorderRef.current.stop();
     setInlineRecording(false);
   }
 
   function cancelInlineRecording() {
-    inlineRecorderRef.current?.stop();
+    inlineCancelledRef.current = true;
+    setInlineBusy(false);
+    setInlineError("");
+    if (inlineRecorderRef.current?.state === "recording") inlineRecorderRef.current.stop();
     inlineStreamRef.current?.getTracks().forEach(t => t.stop());
     inlineStreamRef.current = null;
     setInlineRecording(false);
@@ -2095,7 +2121,7 @@ export default function Home() {
               )}
 
               {/* Inline voice recorder bar — replaces textarea while recording/showing transcript */}
-              {(inlineRecording || inlineTranscript) ? (
+              {(inlineRecording || inlineTranscript || inlineBusy || inlineError) ? (
                 <div className="flex items-center gap-3 px-4 pt-3 pb-2 min-h-[56px]">
                   {/* Cancel */}
                   <button
@@ -2107,7 +2133,14 @@ export default function Home() {
 
                   {/* Waveform / transcript */}
                   <div className="flex-1 min-w-0">
-                    {inlineRecording && !inlineTranscript ? (
+                    {inlineError ? (
+                      <p role="alert" className="text-[13px] text-red-600 dark:text-red-400 leading-snug">{inlineError}</p>
+                    ) : inlineBusy ? (
+                      <div className="flex items-center gap-2 text-sm text-neutral-400 dark:text-white/40">
+                        <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin inline-block" />
+                        Turning speech into text…
+                      </div>
+                    ) : inlineRecording && !inlineTranscript ? (
                       <div className="flex items-center gap-1">
                         <span className="text-sm text-neutral-400 dark:text-white/40 mr-2">Listening…</span>
                         <div className="flex items-end gap-[3px] h-5">
@@ -2137,9 +2170,10 @@ export default function Home() {
                     >
                       <Check className="w-4 h-4 text-white" />
                     </button>
-                  ) : (
+                  ) : inlineBusy || inlineError ? null : (
                     <button
                       onClick={stopInlineRecording}
+                      aria-label="Finish recording"
                       className="w-8 h-8 rounded-full bg-brand-600 hover:bg-brand-700 flex items-center justify-center flex-shrink-0 transition-colors"
                     >
                       <Check className="w-4 h-4 text-white" />
