@@ -20,6 +20,7 @@ import { TataILogo } from "@/components/Logo";
 import { CodeBlock } from "@/components/CodeBlock";
 import { QuestionCard } from "@/components/QuestionCard";
 import { SharePageButton, signedInHeader } from "@/components/SharePageButton";
+import { toast } from "@/components/Toast";
 import { ImageCard, VideoCard, setMediaAuth, setMediaSignIn } from "@/components/MediaCard";
 import { ProjectArtifact, extractProject, openPanel, usePanel } from "@/components/ProjectArtifact";
 import { setLibraryAuth } from "@/lib/library";
@@ -76,6 +77,21 @@ const live = {
   missedError: null as Error | null,
 };
 
+/** What the assistant is doing right now ("Searching Gmail"), while no text is arriving. */
+const activity = {
+  label: "",
+  listeners: new Set<() => void>(),
+  set(label: string) {
+    if (label === activity.label) return;
+    activity.label = label;
+    activity.listeners.forEach((fn) => fn());
+  },
+  subscribe(fn: () => void) {
+    activity.listeners.add(fn);
+    return () => { activity.listeners.delete(fn); };
+  },
+};
+
 const isBusy = (chat: Chat<UIMessage>) => chat.status === "streaming" || chat.status === "submitted";
 
 /** Save the conversation in this browser and, for signed-in users, to their account. */
@@ -121,7 +137,12 @@ function makeChat() {
       },
       body: () => requestBodyRef.current,
     }),
+    onData: (part) => {
+      const p = part as { type?: string; data?: { label?: unknown } };
+      if (p.type === "data-status" && typeof p.data?.label === "string") activity.set(p.data.label.slice(0, 40));
+    },
     onError: (err) => {
+      activity.set("");
       if (live.onError) live.onError(err);
       else live.missedError = err;
     },
@@ -736,6 +757,12 @@ export default function Home() {
   // The last message is a question with no reply, or a reply cut off inside a file.
   const lastMessage = messages[messages.length - 1];
   const lastMessageText = lastMessage?.parts.map(p => p.type === "text" ? p.text : "").join("") ?? "";
+  // Nothing to read yet: the message was just sent, or the assistant is looking something up.
+  const activityLabel = useSyncExternalStore(activity.subscribe, () => activity.label, () => "");
+  const waitingForText = isLoading && (status === "submitted" || (lastMessage?.role === "assistant" && !lastMessageText.trim()));
+  useEffect(() => {
+    if (!isLoading || status === "submitted") activity.set("");
+  }, [isLoading, status]);
   const replyInterrupted = !isLoading && !!lastMessage &&
     (lastMessage.role === "user" || lastMessageText.trim() === "" || endsMidFile(lastMessageText));
   // A new attempt clears the previous error.
@@ -915,7 +942,7 @@ export default function Home() {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       inlineStreamRef.current = stream;
     } catch {
-      alert("Microphone access is required.");
+      toast("Allow the microphone in your browser to record your voice.", "bad");
       return;
     }
     inlineChunksRef.current = [];
@@ -1001,7 +1028,7 @@ export default function Home() {
       });
       micStreamRef.current = stream;
     } catch {
-      alert(withVideo ? "Camera and microphone access are required for video calls." : "Microphone access is required for voice calls.");
+      toast(withVideo ? "Allow the camera and microphone in your browser to start a video call." : "Allow the microphone in your browser to start a voice call.", "bad");
       return;
     }
     lastSpokenMsgIdRef.current = null;
@@ -2050,10 +2077,11 @@ export default function Home() {
               ))}
 
               {/* Thinking indicator */}
-              {isLoading && status === "submitted" && (
-                <div className="flex items-center gap-2.5 sm:gap-4" role="status" aria-label="tatAI is thinking">
+              {waitingForText && (
+                <div className="flex items-center gap-2.5 sm:gap-4" role="status">
                   <TataILogo className="w-7 h-7 sm:w-8 sm:h-8 flex-shrink-0" />
-                  <span className="thinking-dot w-3 h-3 rounded-full bg-neutral-800 dark:bg-white" />
+                  <span className="thinking-dot w-2.5 h-2.5 rounded-full bg-neutral-800 dark:bg-white" aria-hidden />
+                  <span className="thinking-label text-[15px] text-neutral-500 dark:text-white/55">{activityLabel || "Thinking"}…</span>
                 </div>
               )}
               {/* A reply that never came or was cut off: say so, and offer to ask again. */}

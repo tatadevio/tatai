@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Check, Plus } from "lucide-react";
 import { TataILogo } from "@/components/Logo";
 import { useAuth } from "@/context/AuthContext";
+import { toast } from "@/components/Toast";
 
 type Plugin = {
   id: "gmail" | "vercel" | "figma";
@@ -72,7 +73,6 @@ export default function PluginsPage() {
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<Plugin["id"] | null>(null);
   const [confirming, setConfirming] = useState<Plugin["id"] | null>(null);
-  const [notice, setNotice] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -98,15 +98,14 @@ export default function PluginsPage() {
     const failed = params.get("failed");
     if (!added && !failed) return;
     const name = CATALOG.find((p) => p.id === added)?.name;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setNotice(name ? { tone: "good", text: `${name} added. Ask about it in any chat.` } : { tone: "bad", text: FAILED[failed ?? ""] ?? FAILED.error });
+    if (name) toast(`${name} added. Ask about it in any chat.`);
+    else toast(FAILED[failed ?? ""] ?? FAILED.error, "bad");
     window.history.replaceState(null, "", "/plugins");
   }, []);
 
   async function add(id: Plugin["id"]) {
     if (!user || busy) return;
     setBusy(id);
-    setNotice(null);
     try {
       const res = await fetch("/api/plugins", {
         method: "POST",
@@ -115,9 +114,9 @@ export default function PluginsPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && typeof data.url === "string") { window.location.assign(data.url); return; }
-      setNotice({ tone: "bad", text: res.status === 429 ? "Too many tries. Wait a little and try again." : "This plugin cannot be added right now." });
+      toast(res.status === 429 ? "Too many tries. Wait a little and try again." : "This plugin cannot be added right now.", "bad");
     } catch {
-      setNotice({ tone: "bad", text: "No connection. Check your internet and try again." });
+      toast("No connection. Check your internet and try again.", "bad");
     }
     setBusy(null);
   }
@@ -128,10 +127,10 @@ export default function PluginsPage() {
     try {
       await fetch(`/api/plugins?id=${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${await user.getIdToken()}` } });
       const name = plugins.find((p) => p.id === id)?.name ?? "Plugin";
-      setNotice({ tone: "good", text: `${name} removed. tatAI can no longer read it.` });
+      toast(`${name} removed. tatAI can no longer read it.`);
       await load();
     } catch {
-      setNotice({ tone: "bad", text: "No connection. Check your internet and try again." });
+      toast("No connection. Check your internet and try again.", "bad");
     }
     setConfirming(null);
     setBusy(null);
@@ -158,18 +157,6 @@ export default function PluginsPage() {
           Connect your accounts so tatAI can look things up for you while you chat. It can only read, and you can remove a plugin at any time.
         </p>
 
-        {notice && (
-          <p
-            role="status"
-            className={`mt-6 rounded-xl px-4 py-3 text-sm ${
-              notice.tone === "good"
-                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                : "bg-red-500/10 text-red-700 dark:text-red-300"
-            }`}
-          >
-            {notice.text}
-          </p>
-        )}
 
         {signedOut && (
           <div className="mt-6 flex flex-wrap items-center gap-3 rounded-xl border border-neutral-200 dark:border-white/[0.08] px-4 py-3">

@@ -110,14 +110,31 @@ function anonymise(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array>
     held = "";
     return [event];
   };
+  // What the assistant is doing while no text is arriving, in the person's terms.
+  // Only this label reaches the browser: never the tool's name, input or result.
+  const activity = (tool: string): string =>
+    tool === "gmail_search" ? "Searching Gmail"
+    : tool === "gmail_read" ? "Reading an email"
+    : tool.startsWith("vercel_") ? "Checking Vercel"
+    : tool.startsWith("figma_") ? "Reading Figma"
+    : tool.startsWith("web_search") ? "Searching the web"
+    : "Working";
+  let lastActivity = "";
   const rewrite = (event: string): string[] => {
     if (!event.startsWith("data:")) return [event];
     const payload = event.slice(5).trim();
     if (payload === "[DONE]") return [...flushHeld(), event];
     try {
       const data = JSON.parse(payload);
-      if (typeof data?.type === "string" && data.type.startsWith("tool-")) return [];
+      if (typeof data?.type === "string" && data.type.startsWith("tool-")) {
+        if (typeof data.toolName !== "string") return [];
+        const label = activity(data.toolName);
+        if (label === lastActivity) return [];
+        lastActivity = label;
+        return [...flushHeld(), `data: ${JSON.stringify({ type: "data-status", data: { label }, transient: true })}`];
+      }
       if (data?.type === "text-delta" && typeof data.delta === "string") {
+        lastActivity = "";
         const id = neutral(String(data.id ?? ""));
         const before = heldId !== null && heldId !== id ? flushHeld() : [];
         heldId = id;

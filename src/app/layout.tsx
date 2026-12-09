@@ -5,6 +5,7 @@ import { AuthProvider } from "@/context/AuthContext";
 import { AuthModal } from "@/components/AuthModal";
 import { WelcomeGate } from "@/components/WelcomeGate";
 import { VisitorBeacon } from "@/components/VisitorBeacon";
+import { Toaster } from "@/components/Toast";
 import { AndroidAppBanner } from "@/components/AndroidAppBanner";
 import "./globals.css";
 
@@ -204,6 +205,7 @@ export default function RootLayout({
             <AuthModal />
             <WelcomeGate />
             <VisitorBeacon />
+            <Toaster />
           </AuthProvider>
         </ThemeProvider>
       </body>
