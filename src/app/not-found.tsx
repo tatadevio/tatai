@@ -13,6 +13,8 @@ export default function NotFound() {
 
   return (
     <main className="min-h-dvh flex items-center justify-center bg-white dark:bg-[#1c1c20] text-sm text-neutral-500 dark:text-white/50">
+      {/* Runs as soon as the page arrives, before the app itself has loaded. */}
+      <script dangerouslySetInnerHTML={{ __html: 'location.replace("/")' }} />
       <Link href="/" className="underline underline-offset-4">Opening tatAI…</Link>
     </main>
   );
