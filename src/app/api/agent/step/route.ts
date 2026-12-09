@@ -53,16 +53,18 @@ export async function POST(req: Request) {
     const redis = getRedis();
 
     let stepNo = 1;
+    const runKey = `agentrun:${caller.uid}:${runId}`;
     if (runId && redis) {
-      const runKey = `agentrun:${caller.uid}:${runId}`;
       stepNo = await redis.incr(runKey);
       if (stepNo === 1) await redis.expire(runKey, 2 * 60 * 60);
     }
 
     if (stepNo === 1) {
-      await upsertUser(caller.uid, caller.email, caller.name || caller.email);
+      await upsertUser(caller.uid, caller.email, caller.name);
       const usage = await incrementMessageCount(caller.uid);
       if (!usage.allowed) {
+        // The run never started: without this, sending the same run again would count as its second step and skip the limit.
+        if (runId && redis) await redis.del(runKey).catch(() => {});
         return Response.json(
           { error: "upgrade_required", code: "free_limit_reached", resetAt: usage.resetAt },
           { status: 429 }

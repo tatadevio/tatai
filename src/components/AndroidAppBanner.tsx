@@ -12,14 +12,14 @@ export function AndroidAppBanner() {
 
   useEffect(() => {
     const isAndroid = /android/i.test(navigator.userAgent);
-    const dismissed = sessionStorage.getItem(DISMISSED_KEY);
+    const dismissed = localStorage.getItem(DISMISSED_KEY);
     if (isAndroid && !dismissed) {
       setVisible(true);
     }
   }, []);
 
   function dismiss() {
-    sessionStorage.setItem(DISMISSED_KEY, "1");
+    localStorage.setItem(DISMISSED_KEY, "1");
     setVisible(false);
   }
 

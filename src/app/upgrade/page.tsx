@@ -132,7 +132,10 @@ export default function UpgradePage() {
     const paypalStatus = params.get("paypal");
     const token = params.get("token");
 
+    // Wait until we know who is signed in: the payment can only be given to an account.
+    if (loading) return;
     if (paypalStatus === "return" && token) {
+      if (!user) return;
       window.history.replaceState({}, "", "/upgrade");
 
       const capture = async () => {
@@ -163,7 +166,7 @@ export default function UpgradePage() {
       window.history.replaceState({}, "", "/upgrade");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+  }, [user, loading]);
 
   const price = billing === "yearly" ? "79.99" : "9.99";
   const period = billing === "yearly" ? "a year" : "a month";

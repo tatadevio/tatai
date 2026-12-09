@@ -46,7 +46,8 @@ export async function rateLimit(key: string, limit: number, windowSec: number): 
   try {
     const k = `rl:${key}`;
     const count = await redis.incr(k);
-    if (count === 1) await redis.expire(k, windowSec);
+    // A counter that lost its expiry (the call after INCR failed once) would block the caller for ever.
+    if (count === 1 || (count > limit && (await redis.ttl(k)) < 0)) await redis.expire(k, windowSec);
     return count <= limit;
   } catch (e) {
     console.error("Rate limit check failed:", e);
@@ -162,7 +163,7 @@ export async function isPublicUrl(raw: string): Promise<boolean> {
  * public URL cannot bounce the server into a private network.
  */
 export async function fetchPublicPage(raw: string, opts: { timeoutMs?: number; maxBytes?: number } = {}): Promise<Response | null> {
-  const { timeoutMs = 8000 } = opts;
+  const { timeoutMs = 8000, maxBytes = 2_000_000 } = opts;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -180,7 +181,22 @@ export async function fetchPublicPage(raw: string, opts: { timeoutMs?: number; m
         current = new URL(next, current).toString();
         continue;
       }
-      return res;
+      // Read the page here, under the same timeout and up to a size cap: an endless or huge page must not fill the memory.
+      const reader = res.body?.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      while (reader && size < maxBytes) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        size += value.byteLength;
+      }
+      if (reader && size >= maxBytes) await reader.cancel().catch(() => {});
+      const headers = new Headers();
+      const type = res.headers.get("content-type");
+      if (type) headers.set("content-type", type);
+      const body = Buffer.concat(chunks).subarray(0, maxBytes);
+      return new Response([204, 205, 304].includes(res.status) ? null : body, { status: res.status, headers });
     }
     return null;
   } catch {

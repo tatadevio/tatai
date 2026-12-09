@@ -52,8 +52,12 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const uid = await getUserId(req);
   if (!uid) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const { id, name, icon } = await req.json();
+  const body = await req.json().catch(() => null);
+  const id = typeof body?.id === "string" ? body.id : "";
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
+  // The same limits as when a project is created.
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
+  const icon = typeof body.icon === "string" ? body.icon.slice(0, 16) : "";
   const redis = getRedis();
   const existing: Project[] = (await redis.get<Project[]>(`projects:${uid}`)) ?? [];
   const updated = existing.map(p =>

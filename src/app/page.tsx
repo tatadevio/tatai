@@ -22,7 +22,7 @@ import { QuestionCard } from "@/components/QuestionCard";
 import { SharePageButton, signedInHeader } from "@/components/SharePageButton";
 import { toast } from "@/components/Toast";
 import { ImageCard, VideoCard, setMediaAuth, setMediaSignIn } from "@/components/MediaCard";
-import { ProjectArtifact, extractProject, openPanel, projectBases, usePanel, type ProjectFile } from "@/components/ProjectArtifact";
+import { ProjectArtifact, extractProject, handEdits, openPanel, projectBases, setNewestProject, setProjectAsker, usePanel, type ProjectFile } from "@/components/ProjectArtifact";
 import { setLibraryAuth } from "@/lib/library";
 import { useAuth } from "@/context/AuthContext";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -92,6 +92,19 @@ const activity = {
   },
 };
 
+/** Messages a guest has sent in the current window; the count starts again when the window is over, as it does on the server. */
+function guestCount(): number {
+  try {
+    const since = parseInt(localStorage.getItem("tatai_guest_since") ?? "0");
+    if (Date.now() - since >= PLANS.guest.messages!.windowSec * 1000) {
+      localStorage.removeItem("tatai_guest_msgs");
+      localStorage.removeItem("tatai_guest_since");
+      return 0;
+    }
+    return parseInt(localStorage.getItem("tatai_guest_msgs") ?? "0") || 0;
+  } catch { return 0; }
+}
+
 const isBusy = (chat: Chat<UIMessage>) => chat.status === "streaming" || chat.status === "submitted";
 
 /** Save the conversation in this browser and, for signed-in users, to their account. */
@@ -103,7 +116,8 @@ async function saveConversation(messages: UIMessage[]) {
     ...m,
     parts: m.parts.filter((p) => p.type === "text").map((p) => ({
       ...p,
-      text: p.type === "text" && p.text.includes("data:image/") ? "[Generated image — not saved]" : (p as { text?: string }).text,
+      // Only the picture is left out; the words and files around it are kept, since later changes build on them.
+      text: p.type === "text" ? p.text.replace(/!\[[^\]]*\]\(data:image\/[^)]+\)/g, "[Generated image — not saved]").replace(/data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]{20000,}/g, "data:image/removed") : (p as { text?: string }).text,
     })),
   }));
   try { localStorage.setItem(`tatai_msgs_${uid}_${sessionId}`, JSON.stringify(saveable)); } catch {}
@@ -135,7 +149,12 @@ function makeChat() {
           return authTokenRef.current ? { Authorization: `Bearer ${authTokenRef.current}` } : {};
         }
       },
-      body: () => requestBodyRef.current,
+      // Files the person changed by hand on the canvas go along, so the assistant edits what is really there.
+      body: () => {
+        const replies = (live.chat?.messages ?? []).filter((m) => m.role === "assistant").map((m) => ({ id: m.id, text: m.parts.map((p) => (p.type === "text" ? p.text : "")).join("") }));
+        const canvas = handEdits(replies).filter((f) => f.code.length <= 60_000).slice(0, 4);
+        return canvas.length ? { ...requestBodyRef.current, canvas } : requestBodyRef.current;
+      },
     }),
     onData: (part) => {
       const p = part as { type?: string; data?: { label?: unknown } };
@@ -345,7 +364,8 @@ function SessionRow({ s, activeSession, renamingId, renameValue, setRenameValue,
       )}
       <button
         onClick={e => { e.stopPropagation(); const rect = e.currentTarget.getBoundingClientRect(); setCtxMenu({ id: s.id, x: rect.right - 176, y: rect.bottom + 4 }); }}
-        className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-neutral-300 dark:hover:bg-white/10 transition-all flex-shrink-0"
+        aria-label={`Options for ${s.title}`}
+        className="[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-0.5 rounded hover:bg-neutral-300 dark:hover:bg-white/10 transition-all flex-shrink-0"
       >
         <MoreHorizontal className="w-3.5 h-3.5" />
       </button>
@@ -425,9 +445,10 @@ export default function Home() {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [attachments, setAttachments] = useState<File[]>([]);
+  useEffect(() => { attachmentsRef.current = attachments; }, [attachments]);
   const [attachPreviews, setAttachPreviews] = useState<string[]>([]);
   // Track filenames separately so we can show them after send
-  const pendingFileNames = useRef<string[]>([]);
+  const attachmentsRef = useRef<File[]>([]);
   // Map messageId → filenames array for display
   const [msgFileNames, setMsgFileNames] = useState<Record<string, string[]>>({});
   const [selectedModel, setSelectedModelState] = useState<ModelId>(DEFAULT_MODEL);
@@ -481,6 +502,12 @@ export default function Home() {
   const inlineRecorderRef = useRef<MediaRecorder | null>(null);
   const inlineChunksRef = useRef<Blob[]>([]);
   const inlineStreamRef = useRef<MediaStream | null>(null);
+  // Leaving the page while recording turns the microphone off.
+  useEffect(() => () => {
+    inlineCancelledRef.current = true;
+    try { if (inlineRecorderRef.current?.state === "recording") inlineRecorderRef.current.stop(); } catch { /* already stopped */ }
+    inlineStreamRef.current?.getTracks().forEach((t) => t.stop());
+  }, []);
   // Capture chat ID from URL at mount time — before the URL sync effect clears it
   const initialChatIdRef = useRef(
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("chat") : null
@@ -752,11 +779,22 @@ export default function Home() {
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
   const answerQuestions = useCallback((text: string) => { void sendMessageRef.current({ text }); }, []);
+  // A request typed on the design canvas goes into this chat like any other message.
+  const askFromCanvasRef = useRef<(text: string) => boolean>(() => false);
+  useEffect(() => {
+    setProjectAsker((text) => askFromCanvasRef.current(text));
+    return () => setProjectAsker(null);
+  }, []);
 
   const isLoading = status === "streaming" || status === "submitted";
   // The last message is a question with no reply, or a reply cut off inside a file.
   const lastMessage = messages[messages.length - 1];
   // The project each reply starts from, so "make the button green" changes the site instead of rebuilding it.
+  // Only the newest project can be edited by hand.
+  useEffect(() => {
+    const withFiles = [...messages].reverse().find((m) => m.role === "assistant" && m.parts.some((p) => p.type === "text" && p.text.includes("```")));
+    setNewestProject(withFiles?.id ?? null);
+  }, [messages]);
   const bases = useMemo(() => projectBases(
     messages.filter((m) => m.role === "assistant").map((m) => ({ id: m.id, text: m.parts.map((p) => p.type === "text" ? p.text : "").join("") })),
   ), [messages]);
@@ -776,9 +814,11 @@ export default function Home() {
 
   // Auto-save the conversation shortly after it changes
   useEffect(() => {
+    // A save waiting from the chat that was open before must not fire under this one's id.
+    if (convSaveTimer.current) { clearTimeout(convSaveTimer.current); convSaveTimer.current = null; }
     if (!user || !activeSession || messages.length === 0) return;
-    if (convSaveTimer.current) clearTimeout(convSaveTimer.current);
-    convSaveTimer.current = setTimeout(() => { void saveConversation(messages); }, 1500);
+    const forSession = activeSession;
+    convSaveTimer.current = setTimeout(() => { if (live.sessionId === forSession) void saveConversation(messages); }, 1500);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, activeSession]);
 
@@ -863,15 +903,16 @@ export default function Home() {
     const newFiles = Array.from(files);
     if (newFiles.length === 0) return;
     setAttachments((prev) => [...prev, ...newFiles]);
+    // One slot per file, in the same order, so a thumbnail always sits on its own file.
+    setAttachPreviews((p) => [...p, ...newFiles.map(() => "")]);
     newFiles.forEach((file) => {
-      pendingFileNames.current.push(file.name);
-      if (file.type.startsWith("image/")) {
-        const reader = new FileReader();
-        reader.onload = (e) => setAttachPreviews((p) => [...p, e.target?.result as string]);
-        reader.readAsDataURL(file);
-      } else {
-        setAttachPreviews((p) => [...p, ""]);
-      }
+      if (!file.type.startsWith("image/")) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const at = attachmentsRef.current.indexOf(file);
+        if (at >= 0) setAttachPreviews((p) => p.map((old, i) => (i === at ? (e.target?.result as string) : old)));
+      };
+      reader.readAsDataURL(file);
     });
     textareaRef.current?.focus();
   }
@@ -1246,13 +1287,14 @@ export default function Home() {
   function checkMsgLimit(): boolean {
     if (authLoading) return true; // sign-in not restored yet: the server decides
     if (!user) {
-      const count = parseInt(localStorage.getItem("tatai_guest_msgs") ?? "0");
+      const count = guestCount();
       if (count >= PLANS.guest.messages!.limit) {
         // The chat stays open through sign-in and moves into the account (see the session loader).
         setShowLimitModal("login");
         return false;
       }
       localStorage.setItem("tatai_guest_msgs", String(count + 1));
+      if (count === 0) localStorage.setItem("tatai_guest_since", String(Date.now()));
     } else if (!isPro) {
       const WINDOW_MS = PLANS.free.messages!.windowSec * 1000;
       const FREE_LIMIT = PLANS.free.messages!.limit;
@@ -1295,6 +1337,7 @@ export default function Home() {
 
     let sessionId = activeSession;
     if (messages.length === 0 || !sessionId) {
+      loadSeqRef.current++; // a chat still being fetched must not land on top of this new one
       sessionId = Date.now().toString();
       const newSession = { id: sessionId, title: titleText.slice(0, 40) };
       setSessions((p) => [newSession, ...p]);
@@ -1302,7 +1345,7 @@ export default function Home() {
     }
 
     if (attachments.length > 0) {
-      const names = [...pendingFileNames.current];
+      const names = attachments.map((f) => f.name);
       const capturedNames = names;
 
       // Separate images (vision) from text-readable files
@@ -1357,7 +1400,7 @@ export default function Home() {
       sendMessage({ text });
     }
 
-    pendingFileNames.current = [];
+
     setInput("");
     setAttachments([]);
     setAttachPreviews([]);
@@ -1369,7 +1412,18 @@ export default function Home() {
   }
 
   /** Ask again for the last reply (or for a reply that never came). Attachments are sent again too. */
+  // A request typed on the design canvas goes into this chat like any other message, under the same limits.
+  useEffect(() => {
+    askFromCanvasRef.current = (text) => {
+      if (isBusy(chat)) { toast("tatAI is still answering. Send this when it has finished.", "plain"); return false; }
+      if (!checkMsgLimit()) return false;
+      void sendMessageRef.current({ text });
+      return true;
+    };
+  });
+
   function regenerateLast() {
+    openPanel(null); // the project it showed is about to be written again
     if (isLoading || messages.length === 0) return;
     setChatError(null);
     void regenerate();
@@ -1417,7 +1471,12 @@ export default function Home() {
         fetch(`/api/conversations?id=${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } })
       ).catch(() => {});
     }
-    if (activeSession === id) newChat();
+    if (activeSession === id) {
+      // Nothing of it is saved again, even when a reply was still being written.
+      if (isBusy(chat)) void chat.stop();
+      live.sessionId = null;
+      newChat();
+    }
     // Update persisted list
     if (storageKey) {
       try {
@@ -1427,7 +1486,16 @@ export default function Home() {
     }
   }
 
+  /** Keep a change to a chat's name or pin with the account, not only in this browser. */
+  function patchConversation(id: string, change: { title?: string; pinned?: boolean }) {
+    if (!user) return;
+    user.getIdToken().then((token) =>
+      fetch("/api/conversations", { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ id, ...change }) })
+    ).catch(() => {});
+  }
+
   function pinSession(id: string) {
+    patchConversation(id, { pinned: !sessions.find((s) => s.id === id)?.pinned });
     setSessions(p => {
       const updated = p.map(s => s.id === id ? { ...s, pinned: !s.pinned } : s);
       const pinned = updated.filter(s => s.pinned);
@@ -1447,6 +1515,8 @@ export default function Home() {
 
   function commitRename(id: string) {
     if (!renameValue.trim()) { setRenamingId(null); return; }
+    if (id === live.sessionId) live.title = renameValue.trim();
+    patchConversation(id, { title: renameValue.trim() });
     setSessions(p => {
       const updated = p.map(s => s.id === id ? { ...s, title: renameValue.trim() } : s);
       if (storageKey) { try { localStorage.setItem(storageKey, JSON.stringify(updated)); } catch {} }
@@ -1978,6 +2048,8 @@ export default function Home() {
             /* ── Conversation ── */
             <div ref={scrollContentRef} className="max-w-[760px] mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-5 sm:space-y-6">
               {messages.map((m) => (
+                // A reply with no words yet is not drawn: the "Thinking" line below stands in for it.
+                waitingForText && m.id === lastMessage?.id && m.role === "assistant" ? null :
                 <div key={m.id} className={`flex gap-2.5 sm:gap-4 ${m.role === "user" ? "flex-row-reverse" : ""}`}>
                   {/* Only the assistant gets a mark; your own messages are just the bubble */}
                   {m.role === "assistant" && (
@@ -2037,7 +2109,7 @@ export default function Home() {
                             .trim();
                           if (!textContent) return null;
                           return (
-                            <div className="bg-neutral-100 dark:bg-ink-750 text-neutral-900 dark:text-white/90 rounded-3xl px-4 py-2.5 text-[15px] leading-[1.6] whitespace-pre-wrap max-w-[85%]">
+                            <div className="bg-neutral-100 dark:bg-ink-750 text-neutral-900 dark:text-white/90 rounded-3xl px-4 py-2.5 text-[15px] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] max-w-[85%]">
                               {textContent}
                             </div>
                           );
@@ -2056,7 +2128,7 @@ export default function Home() {
                         })()}
                       </div>
                     ) : (
-                      <div className="text-neutral-800 dark:text-neutral-100 text-[15px] leading-[1.7] group">
+                      <div className="text-neutral-800 dark:text-neutral-100 text-[15px] leading-[1.7] group [overflow-wrap:anywhere]">
                         <MessageContent
                           id={m.id}
                           base={bases.get(m.id)}
@@ -2148,7 +2220,8 @@ export default function Home() {
                         {/* Remove button */}
                         <button
                           onClick={() => removeAttachment(i)}
-                          className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-neutral-800 dark:bg-neutral-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-sm"
+                          className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-neutral-800 dark:bg-neutral-600 text-white flex items-center justify-center [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity shadow-sm"
+                          aria-label={`Remove ${attachments[i]?.name ?? "attachment"}`}
                         >
                           <XIcon className="w-3 h-3" />
                         </button>
@@ -2243,7 +2316,7 @@ export default function Home() {
                     multiple
                     accept="image/*,.pdf,.txt,.md,.js,.ts,.py,.html,.css,.json,.csv,.doc,.docx"
                     className="hidden"
-                    onChange={(e) => addFiles(e.target.files)}
+                    onChange={(e) => { addFiles(e.target.files); e.target.value = ""; /* the same file can be picked again */ }}
                   />
                   <button
                     onClick={() => fileInputRef.current?.click()}
@@ -2315,7 +2388,7 @@ export default function Home() {
               {(() => {
                 if (!hydrated) return null; // localStorage counts only after hydration
                 if (!user) {
-                  const n = PLANS.guest.messages!.limit - parseInt(localStorage.getItem("tatai_guest_msgs") ?? "0");
+                  const n = PLANS.guest.messages!.limit - guestCount();
                   return n > 0 ? `${n} free message${n !== 1 ? "s" : ""} left — sign in for more` : null;
                 }
                 if (!isPro) {

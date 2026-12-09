@@ -91,8 +91,13 @@ export async function PATCH(req: NextRequest) {
   const uid = await getUserId(req);
   if (!uid) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const { id, projectId, pinned, title } = await req.json();
+  const body = await req.json().catch(() => null);
+  const id = typeof body?.id === "string" ? body.id : "";
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
+  // Only the expected kinds of value are stored, with the same length limits as when a chat is saved.
+  const projectId = body.projectId === null ? null : typeof body.projectId === "string" ? body.projectId.slice(0, 80) : undefined;
+  const pinned = typeof body.pinned === "boolean" ? body.pinned : undefined;
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : undefined;
 
   const redis = getRedis();
   const existing = await redis.get<Record<string, unknown>>(`conv-meta:${uid}:${id}`);

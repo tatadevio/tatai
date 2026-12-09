@@ -189,6 +189,22 @@ export async function paymentRecorded(paymentId: string) {
   return (await redis.hexists("payments:by-order", paymentId)) === 1;
 }
 
+/**
+ * True once this payment's Pro time was given to an account. The webhook also
+ * records every captured order (with no user), so a bare record is not proof.
+ */
+export async function paymentGranted(paymentId: string) {
+  const redis = getRedis();
+  if (!redis) throw new Error("Redis not configured");
+  if ((await redis.hexists("payments:granted", paymentId)) === 1) return true;
+  const record = await redis.hget<PaymentRecord>("payments:by-order", paymentId);
+  return !!record?.uid && record.uid !== "unknown";
+}
+
+export async function markPaymentGranted(paymentId: string, uid: string) {
+  await getRedis()?.hsetnx("payments:granted", paymentId, uid);
+}
+
 export interface ProGrant {
   /** Pro is paid until this date. */
   expiresAt: Date;
@@ -300,6 +316,30 @@ export async function recordPaymentOnly(payment: PaymentRecord) {
 export async function deleteUserData(uid: string) {
   const redis = getRedis();
   if (!redis) return;
+  // Stop what would outlive the account: a running subscription, and access to connected services.
+  try {
+    const user = await redis.get<UserRecord>(userKey(uid));
+    if (user?.paypal_subscription_id && user.subscription_status === "active") {
+      const { getAccessToken, PAYPAL_BASE } = await import("@/lib/paypal");
+      const token = await getAccessToken();
+      if (token) {
+        const res = await fetch(`${PAYPAL_BASE}/v1/billing/subscriptions/${encodeURIComponent(user.paypal_subscription_id)}/cancel`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ reason: "Account deleted" }),
+        });
+        if (res.status !== 204 && res.status !== 422) console.error("PayPal cancel on account delete failed:", uid, res.status);
+      }
+    }
+  } catch (e) {
+    console.error("PayPal cancel on account delete failed:", uid, e);
+  }
+  try {
+    const { disconnect, PLUGIN_IDS } = await import("@/lib/plugins");
+    await Promise.all(PLUGIN_IDS.map((id) => disconnect(uid, id).catch(() => {})));
+  } catch (e) {
+    console.error("Plugin disconnect on account delete failed:", uid, e);
+  }
   const convIds = await redis.smembers(`conv-index:${uid}`);
   const libraryIds = (await redis.zrange(`library:${uid}`, 0, -1)) as string[];
   const pipeline = redis.pipeline();

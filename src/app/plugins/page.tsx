@@ -68,7 +68,7 @@ function Mark({ id }: { id: Plugin["id"] }) {
 
 export default function PluginsPage() {
   const router = useRouter();
-  const { user, loading } = useAuth();
+  const { user, loading, setShowLogin } = useAuth();
   const [plugins, setPlugins] = useState<Plugin[]>(CATALOG);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<Plugin["id"] | null>(null);
@@ -161,8 +161,8 @@ export default function PluginsPage() {
         {signedOut && (
           <div className="mt-6 flex flex-wrap items-center gap-3 rounded-xl border border-neutral-200 dark:border-white/[0.08] px-4 py-3">
             <p className="text-sm text-neutral-600 dark:text-white/65 flex-1 min-w-[200px]">Sign in to add plugins. They are kept with your account.</p>
-            <button onClick={() => router.push("/")} className="px-4 h-9 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 text-sm font-medium">
-              Go to sign in
+            <button onClick={() => setShowLogin(true)} className="px-4 h-9 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 text-sm font-medium">
+              Sign in
             </button>
           </div>
         )}
@@ -216,7 +216,7 @@ export default function PluginsPage() {
                   <span className="inline-block w-20 h-9 rounded-full bg-neutral-100 dark:bg-white/[0.05] animate-pulse" />
                 ) : signedOut || p.available ? (
                   <button
-                    onClick={() => (signedOut ? router.push("/") : add(p.id))}
+                    onClick={() => (signedOut ? setShowLogin(true) : add(p.id))}
                     disabled={busy === p.id}
                     aria-label={`Add ${p.name}`}
                     className="inline-flex items-center gap-1.5 px-4 h-9 rounded-full border border-neutral-300 dark:border-white/20 text-sm font-medium hover:bg-neutral-100 dark:hover:bg-white/[0.06] disabled:opacity-60"

@@ -127,7 +127,7 @@ function getDisplayName(u: ReturnType<typeof useAuth>["user"]) {
 }
 
 export default function SettingsPage() {
-  const { user, loading, setShowLogin } = useAuth();
+  const { user, loading, setShowLogin, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const router = useRouter();
   const { t } = useTranslation();
@@ -155,7 +155,9 @@ export default function SettingsPage() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error("Failed to delete account");
-      router.push("/");
+      // Sign out here too and load the page afresh: nothing of the deleted account stays open in this browser.
+      await logout().catch(() => {});
+      window.location.assign("/");
     } catch {
       setDeleteError("Something went wrong. Try again.");
       setDeleting(false);
@@ -302,7 +304,8 @@ export default function SettingsPage() {
               <button
                 onClick={() => avatarInputRef.current?.click()}
                 disabled={avatarUploading}
-                className="absolute inset-0 rounded-2xl bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                className="absolute inset-0 rounded-2xl bg-black/50 flex items-center justify-center [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+                aria-label="Change your picture"
               >
                 {avatarUploading
                   ? <div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
@@ -334,7 +337,8 @@ export default function SettingsPage() {
                   <p className="font-semibold text-neutral-900 dark:text-white text-[15px] truncate">{getDisplayName(user)}</p>
                   <button
                     onClick={() => { setNameValue(user?.displayName ?? ""); setEditingName(true); setNameError(""); }}
-                    className="opacity-0 group-hover/name:opacity-100 w-6 h-6 rounded-md hover:bg-neutral-100 dark:hover:bg-white/[0.08] flex items-center justify-center transition-all flex-shrink-0"
+                    aria-label="Change your name"
+                    className="[@media(hover:hover)]:opacity-0 group-hover/name:opacity-100 focus-visible:opacity-100 w-6 h-6 rounded-md hover:bg-neutral-100 dark:hover:bg-white/[0.08] flex items-center justify-center transition-all flex-shrink-0"
                   >
                     <Pencil className="w-3 h-3 text-neutral-400 dark:text-white/40" />
                   </button>

@@ -1,4 +1,4 @@
-import { clientIp, getCaller, rateLimit, tooLarge } from "@/lib/guard";
+import { clientIp, getCaller, rateLimit, refundLimit, tooLarge } from "@/lib/guard";
 import { IMAGE_SIZES, generateImage, generateImageOpenAI, loadImage, mediaKey, recall, remember, storeImage, zaiConfigured } from "@/lib/zai";
 
 import { PLANS } from "@/lib/plans";
@@ -25,6 +25,7 @@ export async function POST(req: Request) {
   const ip = clientIp(req);
   const owner = caller ? caller.uid : `ip:${ip ?? "unknown"}`;
   const key = mediaKey("image", owner, { prompt, size });
+  let spent = false;
 
   try {
     const known = await recall<{ url: string }>(key);
@@ -40,6 +41,7 @@ export async function POST(req: Request) {
     if (!(await rateLimit(`image:${owner}`, PER_DAY[tier], DAY))) {
       return Response.json({ error: "limit_reached", tier, limit: PER_DAY[tier] }, { status: 429 });
     }
+    spent = true;
 
     // 1) Z.ai, when it is set up and has credit.
     let url: string | null = null;
@@ -62,6 +64,8 @@ export async function POST(req: Request) {
     return Response.json({ url });
   } catch (e) {
     console.error("image generation failed:", e instanceof Error ? e.message : e);
+    // Nothing was made, so the attempt does not count against the daily allowance.
+    if (spent) await refundLimit(`image:${owner}`);
     return Response.json({ error: "generation_failed" }, { status: 502 });
   }
 }

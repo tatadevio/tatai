@@ -29,7 +29,7 @@ export async function POST(req: Request) {
     await upsertUser(
       decoded.uid,
       decoded.email ?? "",
-      decoded.name ?? decoded.email ?? ""
+      decoded.name ?? ""
     );
     const { allowed, resetAt } = await incrementMessageCount(decoded.uid);
     if (!allowed) {

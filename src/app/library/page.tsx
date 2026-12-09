@@ -202,13 +202,13 @@ export default function LibraryPage() {
 
       {open && (
         <div className="fixed inset-0 z-50 flex flex-col bg-white dark:bg-ink-900" role="dialog" aria-modal="true" aria-label={open.title}>
-          <div className="flex items-center gap-2 px-4 py-2.5 border-b border-neutral-200 dark:border-white/[0.08]">
-            <span className="text-sm font-semibold truncate">{open.title}</span>
-            <span className="text-xs text-neutral-400 dark:text-white/40 shrink-0">{KIND_LABEL[open.kind]} · {when(open.createdAt)}</span>
+          <div className="flex items-center gap-2 min-w-0 px-3 sm:px-4 py-2.5 border-b border-neutral-200 dark:border-white/[0.08]">
+            <span className="text-sm font-semibold truncate min-w-0">{open.title}</span>
+            <span className="hidden sm:inline text-xs text-neutral-400 dark:text-white/40 shrink-0">{KIND_LABEL[open.kind]} · {when(open.createdAt)}</span>
             <div className="ml-auto flex items-center gap-1 shrink-0 text-[13px]">
-              <button onClick={() => openTab(open)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-white/[0.08]"><ExternalLink className="w-4 h-4" /> Open in tab</button>
-              <button onClick={() => download(open)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-white/[0.08]"><Download className="w-4 h-4" /> {open.kind === "site" ? "Download ZIP" : "Download"}</button>
-              <button onClick={() => void remove(open)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-red-600 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-500/10"><Trash2 className="w-4 h-4" /> Delete</button>
+              <button onClick={() => openTab(open)} aria-label="Open in a new tab" className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-white/[0.08]"><ExternalLink className="w-4 h-4" /> <span className="hidden sm:inline">Open in tab</span></button>
+              <button onClick={() => download(open)} aria-label="Download" className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-white/[0.08]"><Download className="w-4 h-4" /> <span className="hidden sm:inline">{open.kind === "site" ? "Download ZIP" : "Download"}</span></button>
+              <button onClick={() => void remove(open)} aria-label="Delete" className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-red-600 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-500/10"><Trash2 className="w-4 h-4" /> <span className="hidden sm:inline">Delete</span></button>
               <button onClick={() => setOpen(null)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-white/[0.08]" aria-label="Close"><X className="w-4 h-4" /></button>
             </div>
           </div>

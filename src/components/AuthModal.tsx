@@ -331,9 +331,11 @@ export function AuthModal() {
             {/* Terms checkbox — signup only */}
             {mode === "signup" && (
               <label className="flex items-start gap-3 cursor-pointer group">
+                {/* A real checkbox, so the keyboard, screen readers and a click on the words all tick it. */}
+                <input type="checkbox" checked={agreedToTerms} onChange={(e) => setAgreedToTerms(e.target.checked)} className="peer sr-only" />
                 <div
-                  onClick={() => setAgreedToTerms(v => !v)}
-                  className={`mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-all ${
+                  aria-hidden
+                  className={`mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-all peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500 ${
                     agreedToTerms
                       ? "bg-brand-600 border-brand-600"
                       : "border-neutral-300 dark:border-white/20 hover:border-brand-400"

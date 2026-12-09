@@ -1,4 +1,4 @@
-import { addPeriod, claimPayment, getUser, paymentRecorded, upgradeToPro, type Billing } from "@/lib/db";
+import { addPeriod, claimPayment, getUser, paymentGranted, markPaymentGranted, upgradeToPro, type Billing } from "@/lib/db";
 import { PAYPAL_BASE, PLANS, getAccessToken, getFirebaseUser } from "@/lib/paypal";
 
 async function getOrder(token: string, orderID: string) {
@@ -44,7 +44,7 @@ export async function POST(req: Request) {
       return Response.json({ success: false, error: "order_already_used" }, { status: 409 });
     }
     // Same user retrying (page refresh, double click): already granted, don't extend twice.
-    if (await paymentRecorded(orderID)) {
+    if (await paymentGranted(orderID)) {
       return Response.json({ success: true });
     }
 
@@ -65,9 +65,8 @@ export async function POST(req: Request) {
       data = await getOrder(token, orderID);
     }
 
-    const completed =
-      data?.status === "COMPLETED" ||
-      data?.purchase_units?.[0]?.payments?.captures?.[0]?.status === "COMPLETED";
+    // The money itself must have arrived: an order can read COMPLETED while its capture is still pending or was declined.
+    const completed = data?.purchase_units?.[0]?.payments?.captures?.[0]?.status === "COMPLETED";
 
     if (!completed) {
       console.error("PayPal capture failed:", JSON.stringify(data));
@@ -96,6 +95,7 @@ export async function POST(req: Request) {
       currency: payer.currency,
     });
 
+    await markPaymentGranted(orderID, user.uid);
     return Response.json({ success: true, expiresAt: record.pro_expires_at });
   } catch (err) {
     console.error("PayPal capture exception:", err);

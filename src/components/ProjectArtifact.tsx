@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { creationId, saveCreation, SETTLE_MS } from "@/lib/library";
-import { EditCanvas, useEdits } from "@/components/EditCanvas";
+import { EditCanvas, editsFor, useEdits } from "@/components/EditCanvas";
 import { Check, ChevronLeft, ChevronRight, Code2, Copy, Download, ExternalLink, Eye, FileCode2, LayoutGrid, Loader2, Maximize2, Minus, MousePointerClick, PanelRight, Plus, X } from "lucide-react";
 
 /**
@@ -72,15 +72,23 @@ const WEB_LANG: Record<string, "html" | "css" | "js"> = { html: "html", htm: "ht
  * interrupted, instead of "Writing…" for ever.
  */
 // One change inside an edit block: the exact text to find, then what to put in its place.
-const CHANGE = /<{5,} ?SEARCH[ \t]*\n([\s\S]*?)\n?={5,}[ \t]*\n([\s\S]*?)\n?>{5,} ?REPLACE/g;
+// The three markers each stand on a line of their own, so a line of code ending in "=====" is never taken for one.
+const CHANGE = /^[ \t]*<{5,} ?SEARCH[ \t]*\r?\n([\s\S]*?)^[ \t]*={5,}[ \t]*\r?\n([\s\S]*?)^[ \t]*>{5,} ?REPLACE/gm;
+const lastBreak = (t: string) => t.replace(/\r?\n$/, "");
 
 /** Apply the finished changes of an edit block to a file. Changes whose text cannot be found are counted, not guessed. */
-function applyChanges(code: string, body: string): { code: string; failed: number } {
+function applyChanges(code: string, body: string, done: boolean): { code: string; failed: number } {
   let failed = 0;
+  let seen = 0;
+  // The file may use Windows line endings; the reply never does.
+  const crlf = code.includes("\r\n");
+  if (crlf) code = code.replace(/\r\n/g, "\n");
   CHANGE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = CHANGE.exec(body))) {
-    const [, find, put] = m;
+    seen++;
+    const find = lastBreak(m[1]).replace(/\r\n/g, "\n");
+    const put = lastBreak(m[2]).replace(/\r\n/g, "\n");
     if (!find.trim()) { failed++; continue; }
     const at = code.indexOf(find);
     if (at >= 0) { code = code.slice(0, at) + put + code.slice(at + find.length); continue; }
@@ -95,7 +103,9 @@ function applyChanges(code: string, body: string): { code: string; failed: numbe
     lines.splice(start, want.length, put);
     code = lines.join("\n");
   }
-  return { code, failed };
+  // A finished block in which no change could be read is a change that was not made.
+  if (done && seen === 0) failed++;
+  return { code: crlf ? code.replace(/\n/g, "\r\n") : code, failed };
 }
 
 type Parsed = { files: ProjectFile[]; interrupted: boolean; failed: number; spans: [number, number][] };
@@ -105,7 +115,7 @@ type Parsed = { files: ProjectFile[]; interrupted: boolean; failed: number; span
  * this reply: a reply that only changes it (edit blocks, or a few files in
  * full) is applied on top, so a small request is a small reply.
  */
-function parseProject(markdown: string, live: boolean, base?: ProjectFile[]): Parsed | null {
+function parseProject(markdown: string, live: boolean, base?: ProjectFile[], single = false): Parsed | null {
   if (!markdown.includes("```")) return null;
   type Block = { lang: string; name: string; code: string; done: boolean; span: [number, number] };
   const blocks: Block[] = [];
@@ -148,13 +158,22 @@ function parseProject(markdown: string, live: boolean, base?: ProjectFile[]): Pa
   const whole = named.filter((b) => b.lang !== "edit");
   const edits = named.filter((b) => b.lang === "edit");
   const had = new Set(base?.map((f) => f.path));
-  // A reply that brings its own start page and more is a new project, not a change to the last one.
-  const fresh = edits.length === 0 && whole.length >= 2 && whole.some((b) => /^(index\.html|package\.json)$/.test(b.name) || b.name.startsWith("screens/"));
-  const change = !!base && !fresh && (edits.length > 0 || whole.some((b) => had.has(b.name)));
+  // A new project is a reply that stands on its own: it has a start page (or, for a design board, its notes and
+  // styles) and every stylesheet and script its pages link to. Anything less is a change to the project before it,
+  // and the files it does not mention are kept.
+  const names = new Set(whole.map((b) => b.name));
+  const linked = whole.filter((b) => WEB_LANG[b.lang] === "html").flatMap((b) =>
+    [...b.code.matchAll(/<(?:link[^>]*href|script[^>]*src)=["']([^"'#?]+\.(?:css|m?js))["']/gi)].map((r) => r[1].replace(/^\.?\//, "")).filter((n) => FILE_NAME.test(n) && !/^https?:/i.test(n)));
+  const standsAlone =
+    (names.has("index.html") && linked.every((n) => names.has(n) || !had.has(n))) ||
+    (names.has("package.json") && whole.length >= 3) ||
+    (names.has("notes.md") && names.has("styles.css") && whole.some((b) => b.name.startsWith("screens/")));
+  const fresh = edits.length === 0 && standsAlone;
+  const change = !!base && !fresh && named.length > 0;
 
   // One web file still being written is the start of a project: show the card at once, not raw code.
   const starting = named.length === 1 && !named[0].done && (!!WEB_LANG[named[0].lang] || named[0].name.startsWith("screens/") || BUILT.test(named[0].name));
-  if (!change && named.length < 2 && !starting) return null;
+  if (!change && named.length < 2 && !starting && !(single && named.length === 1 && named[0].done && !!WEB_LANG[named[0].lang])) return null;
 
   // Later versions of the same path replace earlier ones; files the reply does not mention stay as they were.
   const byPath = new Map<string, ProjectFile>();
@@ -165,7 +184,7 @@ function parseProject(markdown: string, live: boolean, base?: ProjectFile[]): Pa
     if (b.lang !== "edit") { byPath.set(b.name, { lang: b.lang, path: b.name, code: b.code, done }); continue; }
     const file = byPath.get(b.name);
     if (!file) { failed++; continue; }
-    const result = applyChanges(file.code, b.code);
+    const result = applyChanges(file.code, b.code, done);
     failed += result.failed;
     byPath.set(b.name, { ...file, code: result.code, done });
   }
@@ -173,7 +192,7 @@ function parseProject(markdown: string, live: boolean, base?: ProjectFile[]): Pa
 }
 
 // What each earlier reply left behind, so the chat does not work it out again on every keystroke.
-const after = new Map<string, { text: string; base?: ProjectFile[]; files?: ProjectFile[] }>();
+const after = new Map<string, { text: string; base?: ProjectFile[]; files?: ProjectFile[]; own?: Record<string, string>; merged?: ProjectFile[] }>();
 
 /**
  * For each reply, the project as it stood just before it. Pass the assistant
@@ -188,13 +207,63 @@ export function projectBases(replies: { id: string; text: string }[]): Map<strin
     if (i === replies.length - 1) return;
     let known = after.get(r.id);
     if (!known || known.text !== r.text || known.base !== current) {
-      known = { text: r.text, base: current, files: parseProject(r.text, false, current)?.files };
+      // A single finished page counts too, so it can be changed with edits afterwards.
+      known = { text: r.text, base: current, files: parseProject(r.text, false, current, true)?.files };
       after.set(r.id, known);
       if (after.size > 400) after.delete(after.keys().next().value as string);
     }
-    if (known.files) current = known.files;
+    if (known.files) {
+      // Changes the person made on the canvas are part of the project the next reply starts from.
+      const own = editsFor(keyOf(r.id));
+      if (known.own !== own) {
+        known.own = own;
+        const files = known.files;
+        known.merged = Object.keys(own).length ? files.map((f) => (own[f.path] !== undefined ? { ...f, code: own[f.path] } : f)) : files;
+      }
+      current = known.merged;
+    }
   });
   return bases;
+}
+
+/** The key of the project a reply holds. */
+const keyOf = (messageId: string) => "m" + messageId.replace(/[^\w-]/g, "");
+
+/**
+ * The files the person changed by hand in the newest project of a conversation.
+ * The assistant never saw these versions, so they are sent along with the next message.
+ */
+export function handEdits(replies: { id: string; text: string }[]): { path: string; code: string }[] {
+  projectBases([...replies, { id: "", text: "" }]);
+  for (let i = replies.length - 1; i >= 0; i--) {
+    if (!after.get(replies[i].id)?.files) continue;
+    return Object.entries(editsFor(keyOf(replies[i].id))).map(([path, code]) => ({ path, code }));
+  }
+  return [];
+}
+
+// The chat page says how a request made on the canvas is sent to the assistant (false: not sent, try again later),
+// and which project is the newest one. Only that one can be edited by hand: older ones are history.
+let asker: ((text: string) => boolean) | null = null;
+export function setProjectAsker(fn: ((text: string) => boolean) | null) { asker = fn; }
+let newest: string | null = null;
+export function setNewestProject(messageId: string | null) {
+  const key = messageId ? keyOf(messageId) : null;
+  if (key === newest) return;
+  newest = key;
+  panelListeners.forEach((fn) => fn());
+}
+const useNewest = () => useSyncExternalStore(subscribePanel, () => newest, () => null);
+
+/** What is being made, in a designer's words rather than as a file name. */
+function stepName(path: string, built: boolean): string {
+  const name = path.split("/").pop() ?? path;
+  if (built) return `Writing ${name}`;
+  if (/(^|\/)index\.html?$/.test(path)) return "Laying out the page";
+  if (/\.html?$/.test(path)) return `Designing the ${name.replace(/\.html?$/, "").replace(/[-_]/g, " ")} page`;
+  if (/\.css$/.test(path)) return "Choosing colours and type";
+  if (/\.m?js$/.test(path)) return "Adding interactions";
+  return `Preparing ${name}`;
 }
 
 export function extractProject(markdown: string, live = true, messageId?: string, base?: ProjectFile[]): string {
@@ -202,13 +271,19 @@ export function extractProject(markdown: string, live = true, messageId?: string
   if (!parsed) return markdown;
   const { files: unique, interrupted, failed, spans } = parsed;
   // One project per reply: its key stays the same from the first line to the last, so the card and the panel keep their place.
-  const key = messageId ? "m" + messageId.replace(/[^\w-]/g, "") : keyFor(unique);
+  const key = messageId ? keyOf(messageId) : keyFor(unique);
   // A project that has just started being written opens in the side panel by itself, once.
   if (live && !projects.has(key) && typeof window !== "undefined" && window.matchMedia(WIDE).matches) {
     queueMicrotask(() => openPanel(key));
   }
+  // Re-added at the end each time, so the ones in use are the last to go; the one open in the panel never goes.
+  projects.delete(key);
   projects.set(key, { files: unique, interrupted, failed });
-  if (projects.size > 40) projects.delete(projects.keys().next().value as string);
+  if (projects.size > 120) {
+    for (const old of projects.keys()) {
+      if (old !== panelId && old !== key) { projects.delete(old); break; }
+    }
+  }
 
   let out = "";
   let cursor = 0;
@@ -488,7 +563,8 @@ export function DesignBoard({ id, files, tall }: { id: string; files: ProjectFil
 
 // ── The card ────────────────────────────────────────────────────────────────
 
-const views = new Map<string, { view: "preview" | "files"; file: string }>();
+type View = "auto" | "design" | "preview" | "files";
+const views = new Map<string, { view: View; file: string }>();
 const PLAIN_TEXT = { fontFamily: "var(--font-plex), var(--font-plex-arabic), ui-sans-serif, system-ui, sans-serif" } as const;
 
 /** Called by the chat once a project is complete, so it can be saved to the library. */
@@ -504,6 +580,7 @@ export function setProjectListener(fn: typeof onComplete) {
 export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "auto" | "panel" }) {
   const wide = useWide();
   const openId = usePanel();
+  const newestId = useNewest();
   const inPanel = mode === "panel";
   const project = projects.get(id.trim());
   const edits = useEdits(id.trim());
@@ -523,18 +600,16 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
   // A React, Next.js or other built project is shown as files; only plain web pages run in the preview.
   const built = needsBuild(files);
   const saved = views.get(id);
-  const [view, setViewState] = useState<"preview" | "files">(saved?.view ?? "preview");
+  const [chosen, setViewState] = useState<View>(saved?.view ?? "auto");
   const [file, setFileState] = useState(saved?.file ?? files[0]?.path ?? "");
   const [page, setPage] = useState(entry);
   const [full, setFull] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [editing, setEditing] = useState(false);
   const [editRun, setEditRun] = useState(0);
   const frame = useRef<HTMLIFrameElement>(null);
   const fullFrame = useRef<HTMLIFrameElement>(null);
 
-  const setView = (v: "preview" | "files") => { views.set(id, { view: v, file }); setViewState(v); };
-  const setFile = (f: string) => { views.set(id, { view, file: f }); setFileState(f); };
+  const setFile = (f: string) => { views.set(id, { view: chosen, file: f }); setFileState(f); };
   const packageName = files.find((f) => /(^|\/)package\.json$/.test(f.path))?.code.match(/"name"\s*:\s*"([^"]{1,80})"/)?.[1];
   const title = ((design && notesOf(files).title) || (files.find((f) => f.path === entry)?.code.match(/<title>([^<]{1,80})<\/title>/i)?.[1] ?? packageName ?? "Project")).trim();
   const current = files.find((f) => f.path === file) ?? files[0];
@@ -568,15 +643,20 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
   if (!project) return null;
 
   const shownPage = files.some((f) => f.path === page) ? page : entry;
-  const canEdit = complete && !interrupted && !!entry && !design && !built;
-  const toggleEdit = () => {
-    if (editing && edited) {
+  // Only the newest version of a project is edited by hand; later replies are built on it.
+  const canEdit = complete && !interrupted && !!entry && !design && !built && (newestId === null || newestId === id.trim() || !id.trim().startsWith("m"));
+  // Beside the chat a finished page opens on the design canvas; in the chat itself it opens as a plain preview.
+  const wanted = chosen === "auto" ? (canEdit && inPanel ? "design" : "preview") : chosen;
+  const editing = wanted === "design" && canEdit;
+  const view: "preview" | "files" = wanted === "files" ? "files" : "preview";
+  const setView = (v: View) => {
+    if (editing && v !== "design" && edited) {
       // Keep the edited version in the library as well.
       const plain = files.map(({ path, lang, code }) => ({ path, lang, code }));
       void saveCreation({ id: creationId("site", plain.map((f) => f.path + f.code).join("\n")), kind: "site", title, files: plain });
     }
-    if (!editing) setView("preview");
-    setEditing(!editing);
+    views.set(id, { view: v, file });
+    setViewState(v);
   };
 
   const tab = (active: boolean) =>
@@ -603,8 +683,8 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
   // In the chat on a wide screen: a small card; the project itself is in the side panel.
   if (!inPanel && wide) {
     const open = openId === id;
-    const line = interrupted ? "Stopped early" : !complete ? `${design ? "Designing" : "Writing"} ${writing?.path.split("/").pop() ?? "files"}…`
-      : `${design ? `${screensOf(files).length} screens` : `${files.length} files`} · ${open ? "Open beside the chat" : "Click to open"}`;
+    const line = interrupted ? "Stopped early" : !complete ? `${design ? `Designing ${writing?.path.split("/").pop() ?? "screens"}` : writing ? stepName(writing.path, built) : "Working"}…`
+      : `${design ? `${screensOf(files).length} screens · ` : built ? `${files.length} files · ` : ""}${open ? "Open beside the chat" : "Click to open"}`;
     return (
       <div className="my-4 flex items-center gap-1 max-w-[520px] rounded-xl border border-neutral-200 dark:border-white/[0.08] bg-neutral-50 dark:bg-ink-850 whitespace-normal text-left" style={PLAIN_TEXT}>
         <button onClick={() => openPanel(open ? null : id)} aria-pressed={open} className="flex-1 min-w-0 flex items-center gap-3 px-3.5 py-3 text-left rounded-xl hover:bg-neutral-100 dark:hover:bg-white/[0.04] transition-colors">
@@ -626,22 +706,18 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
       <div className={inPanel ? "h-full flex flex-col whitespace-normal text-left bg-white dark:bg-ink-800" : "my-4 rounded-xl overflow-hidden border border-neutral-200 dark:border-white/[0.08] whitespace-normal text-left"} style={PLAIN_TEXT}>
         <div className="flex items-center gap-2 bg-neutral-100 dark:bg-ink-850 px-3 py-2 border-b border-neutral-200 dark:border-white/[0.08]">
           <span className="text-[13px] font-semibold text-neutral-800 dark:text-white/90 truncate">{title}</span>
-          <span className="text-[11.5px] text-neutral-400 dark:text-white/35 shrink-0">{design ? `${screensOf(files).length} screens` : `${files.length} files`}</span>
+          {(design || built) && <span className="text-[11.5px] text-neutral-400 dark:text-white/35 shrink-0">{design ? `${screensOf(files).length} screens` : `${files.length} files`}</span>}
           {files.length > 0 ? (
             <div className="ml-1 inline-flex p-0.5 rounded-lg bg-neutral-200/70 dark:bg-white/[0.06]" role="tablist" aria-label="View">
-              {!(built && complete) && <button role="tab" aria-selected={view === "preview"} onClick={() => setView("preview")} className={tab(view === "preview")}>{design ? <LayoutGrid className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} {design ? "Canvas" : complete ? "Preview" : "Progress"}</button>}
-              <button role="tab" aria-selected={view === "files"} onClick={() => setView("files")} className={tab(view === "files")}><Code2 className="w-3.5 h-3.5" /> Files</button>
+              {canEdit && <button role="tab" aria-selected={editing} onClick={() => setView("design")} className={tab(editing)}><MousePointerClick className="w-3.5 h-3.5" /> Design</button>}
+              {!(built && complete) && <button role="tab" aria-selected={view === "preview" && !editing} onClick={() => setView("preview")} className={tab(view === "preview" && !editing)}>{design ? <LayoutGrid className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} {design ? "Canvas" : complete ? "Preview" : "Progress"}</button>}
+              <button role="tab" aria-selected={view === "files"} onClick={() => setView("files")} className={tab(view === "files")}><Code2 className="w-3.5 h-3.5" /> Code</button>
             </div>
           ) : null}
           {!complete && (
             <span className="ml-1 flex items-center gap-1.5 text-xs text-neutral-500 dark:text-white/50 truncate" role="status">
-              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> {design ? "Designing" : "Writing"} {writing?.path.split("/").pop() ?? "files"}
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> {design ? `Designing ${writing?.path.split("/").pop() ?? "screens"}` : writing ? stepName(writing.path, built) : "Working"}
             </span>
-          )}
-          {canEdit && (
-            <button onClick={toggleEdit} aria-pressed={editing} className={`ml-1 flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${editing ? "bg-brand-500 text-white hover:bg-brand-600" : "text-neutral-600 dark:text-white/70 hover:bg-neutral-200 dark:hover:bg-white/[0.08]"}`} title={editing ? "Finish editing" : "Click on the page to change text, fonts, colours and pictures"}>
-              <MousePointerClick className="w-3.5 h-3.5" /> {editing ? "Done" : "Edit"}
-            </button>
           )}
           {edited && !editing && <span className="text-[11.5px] text-brand-600 dark:text-brand-300 shrink-0">Edited</span>}
           {interrupted && (
@@ -670,8 +746,8 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
             {files.map((f) => (
               <li key={f.path} className="flex items-center gap-2.5 text-[13px]">
                 {f.done ? <Check className="w-3.5 h-3.5 shrink-0 text-emerald-500" /> : <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin text-brand-500" />}
-                <span className={`font-mono text-[12.5px] truncate ${f.done ? "text-neutral-500 dark:text-white/50" : "text-neutral-900 dark:text-white"}`}>{f.path}</span>
-                <span className="ml-auto shrink-0 tabular-nums text-[11.5px] text-neutral-400 dark:text-white/35">{f.code.split("\n").length} lines</span>
+                <span className={`truncate ${built ? "font-mono text-[12.5px]" : ""} ${f.done ? "text-neutral-500 dark:text-white/50" : "text-neutral-900 dark:text-white"}`}>{built ? f.path : stepName(f.path, false)}</span>
+                {built && <span className="ml-auto shrink-0 tabular-nums text-[11.5px] text-neutral-400 dark:text-white/35">{f.code.split("\n").length} lines</span>}
               </li>
             ))}
           </ul>
@@ -685,6 +761,8 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
             edited={edits[shownPage] !== undefined}
             build={bundle}
             onRestart={() => setEditRun((n) => n + 1)}
+            side={inPanel}
+            onAsk={asker ? (text) => asker?.(text) ?? false : undefined}
             className={inPanel ? "flex-1 min-h-0" : "h-[540px]"}
           />
         ) : complete && view === "preview" && entry && !built ? (
