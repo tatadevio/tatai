@@ -22,7 +22,7 @@ import { QuestionCard } from "@/components/QuestionCard";
 import { SharePageButton, signedInHeader } from "@/components/SharePageButton";
 import { toast } from "@/components/Toast";
 import { ImageCard, VideoCard, setMediaAuth, setMediaSignIn } from "@/components/MediaCard";
-import { ProjectArtifact, extractProject, openPanel, usePanel } from "@/components/ProjectArtifact";
+import { ProjectArtifact, extractProject, openPanel, projectBases, usePanel, type ProjectFile } from "@/components/ProjectArtifact";
 import { setLibraryAuth } from "@/lib/library";
 import { useAuth } from "@/context/AuthContext";
 import { useTranslation } from "@/hooks/useTranslation";
@@ -255,9 +255,9 @@ function MessageActions({ text, onRegenerate, isLast, sessionId, getMessages }: 
 // updates (typing, other state), so previews and cards inside it stay put.
 const MessageContent = memo(MessageContentImpl);
 
-function MessageContentImpl({ content, onAnswer, live: writing, id }: { content: string; onAnswer?: (text: string) => void; live: boolean; id: string }) {
-  // Named file blocks (```css styles.css) become one project card.
-  const text = useMemo(() => extractProject(content, writing, id), [content, writing, id]);
+function MessageContentImpl({ content, onAnswer, live: writing, id, base }: { content: string; onAnswer?: (text: string) => void; live: boolean; id: string; base?: ProjectFile[] }) {
+  // Named file blocks (```css styles.css) become one project card; a reply that only changes the last project is applied on top of it.
+  const text = useMemo(() => extractProject(content, writing, id, base), [content, writing, id, base]);
   // Built once per reply, so cards (previews, design canvases) keep their state while the reply streams in.
   const components = useMemo<Components>(() => ({
         p: ({ children }) => <p className="mb-3 last:mb-0 leading-[1.72]">{children}</p>,
@@ -756,6 +756,10 @@ export default function Home() {
   const isLoading = status === "streaming" || status === "submitted";
   // The last message is a question with no reply, or a reply cut off inside a file.
   const lastMessage = messages[messages.length - 1];
+  // The project each reply starts from, so "make the button green" changes the site instead of rebuilding it.
+  const bases = useMemo(() => projectBases(
+    messages.filter((m) => m.role === "assistant").map((m) => ({ id: m.id, text: m.parts.map((p) => p.type === "text" ? p.text : "").join("") })),
+  ), [messages]);
   const lastMessageText = lastMessage?.parts.map(p => p.type === "text" ? p.text : "").join("") ?? "";
   // Nothing to read yet: the message was just sent, or the assistant is looking something up.
   const activityLabel = useSyncExternalStore(activity.subscribe, () => activity.label, () => "");
@@ -2055,6 +2059,7 @@ export default function Home() {
                       <div className="text-neutral-800 dark:text-neutral-100 text-[15px] leading-[1.7] group">
                         <MessageContent
                           id={m.id}
+                          base={bases.get(m.id)}
                           live={isLoading && m.id === messages[messages.length - 1]?.id}
                           content={m.parts.filter(p => p.type === "text").map(p => p.type === "text" ? p.text : "").join("")}
                           // Only the latest reply can be answered, and only once it has finished.

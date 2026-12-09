@@ -15,7 +15,8 @@ import { Check, ChevronLeft, ChevronRight, Code2, Copy, Download, ExternalLink, 
 
 export type ProjectFile = { path: string; lang: string; code: string; done: boolean };
 /** `interrupted`: the reply stopped before the last file was finished, so what is shown may be cut short. */
-type Project = { files: ProjectFile[]; interrupted: boolean };
+/** `failed`: how many requested changes could not be found in the files, so they were left out. */
+type Project = { files: ProjectFile[]; interrupted: boolean; failed: number };
 
 const projects = new Map<string, Project>();
 
@@ -70,8 +71,42 @@ const WEB_LANG: Record<string, "html" | "css" | "js"> = { html: "html", htm: "ht
  * left, the chat was reopened later) is shown as it stands and marked
  * interrupted, instead of "Writing…" for ever.
  */
-export function extractProject(markdown: string, live = true, messageId?: string): string {
-  if (!markdown.includes("```")) return markdown;
+// One change inside an edit block: the exact text to find, then what to put in its place.
+const CHANGE = /<{5,} ?SEARCH[ \t]*\n([\s\S]*?)\n?={5,}[ \t]*\n([\s\S]*?)\n?>{5,} ?REPLACE/g;
+
+/** Apply the finished changes of an edit block to a file. Changes whose text cannot be found are counted, not guessed. */
+function applyChanges(code: string, body: string): { code: string; failed: number } {
+  let failed = 0;
+  CHANGE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = CHANGE.exec(body))) {
+    const [, find, put] = m;
+    if (!find.trim()) { failed++; continue; }
+    const at = code.indexOf(find);
+    if (at >= 0) { code = code.slice(0, at) + put + code.slice(at + find.length); continue; }
+    // The same lines with different indentation or line endings still count as found.
+    const lines = code.split("\n");
+    const want = find.split("\n").map((l) => l.trim());
+    let start = -1;
+    for (let k = 0; k + want.length <= lines.length && start < 0; k++) {
+      if (want.every((w, n) => lines[k + n].trim() === w)) start = k;
+    }
+    if (start < 0) { failed++; continue; }
+    lines.splice(start, want.length, put);
+    code = lines.join("\n");
+  }
+  return { code, failed };
+}
+
+type Parsed = { files: ProjectFile[]; interrupted: boolean; failed: number; spans: [number, number][] };
+
+/**
+ * The project a reply leaves behind. `base` is the project as it stood before
+ * this reply: a reply that only changes it (edit blocks, or a few files in
+ * full) is applied on top, so a small request is a small reply.
+ */
+function parseProject(markdown: string, live: boolean, base?: ProjectFile[]): Parsed | null {
+  if (!markdown.includes("```")) return null;
   type Block = { lang: string; name: string; code: string; done: boolean; span: [number, number] };
   const blocks: Block[] = [];
   FENCE.lastIndex = 0;
@@ -83,6 +118,8 @@ export function extractProject(markdown: string, live = true, messageId?: string
     blocks.push({ lang: m[1].toLowerCase(), name: FILE_NAME.test(name) ? name : "", code: m[3], done, span: [m.index, m.index + whole.length] });
     if (!done) break;
   }
+  // An edit block means something only when there is a project to edit.
+  if (!base) for (const b of blocks) if (b.lang === "edit") b.name = "";
 
   // A full page plus separate style or script blocks is a website, named or not.
   const isPage = (b: Block) => WEB_LANG[b.lang] === "html" && /<!doctype|<html[\s>]/i.test(b.code);
@@ -108,24 +145,69 @@ export function extractProject(markdown: string, live = true, messageId?: string
   }
 
   const named = blocks.filter((b) => b.name);
+  const whole = named.filter((b) => b.lang !== "edit");
+  const edits = named.filter((b) => b.lang === "edit");
+  const had = new Set(base?.map((f) => f.path));
+  // A reply that brings its own start page and more is a new project, not a change to the last one.
+  const fresh = edits.length === 0 && whole.length >= 2 && whole.some((b) => /^(index\.html|package\.json)$/.test(b.name) || b.name.startsWith("screens/"));
+  const change = !!base && !fresh && (edits.length > 0 || whole.some((b) => had.has(b.name)));
+
   // One web file still being written is the start of a project: show the card at once, not raw code.
   const starting = named.length === 1 && !named[0].done && (!!WEB_LANG[named[0].lang] || named[0].name.startsWith("screens/") || BUILT.test(named[0].name));
-  if (named.length < 2 && !starting) return markdown;
-  const interrupted = !live && named.some((b) => !b.done);
-  const files: ProjectFile[] = named.map((b) => ({ lang: b.lang, path: b.name, code: b.code, done: b.done || !live }));
-  const spans = named.map((b) => b.span);
+  if (!change && named.length < 2 && !starting) return null;
 
-  // Later versions of the same path replace earlier ones.
+  // Later versions of the same path replace earlier ones; files the reply does not mention stay as they were.
   const byPath = new Map<string, ProjectFile>();
-  for (const f of files) byPath.set(f.path, f);
-  const unique = [...byPath.values()];
+  if (change) for (const f of base!) byPath.set(f.path, { ...f, done: true });
+  let failed = 0;
+  for (const b of named) {
+    const done = b.done || !live;
+    if (b.lang !== "edit") { byPath.set(b.name, { lang: b.lang, path: b.name, code: b.code, done }); continue; }
+    const file = byPath.get(b.name);
+    if (!file) { failed++; continue; }
+    const result = applyChanges(file.code, b.code);
+    failed += result.failed;
+    byPath.set(b.name, { ...file, code: result.code, done });
+  }
+  return { files: [...byPath.values()], interrupted: !live && named.some((b) => !b.done), failed, spans: named.map((b) => b.span) };
+}
+
+// What each earlier reply left behind, so the chat does not work it out again on every keystroke.
+const after = new Map<string, { text: string; base?: ProjectFile[]; files?: ProjectFile[] }>();
+
+/**
+ * For each reply, the project as it stood just before it. Pass the assistant
+ * replies of a conversation in order. The last one is never needed as a base,
+ * so a reply that is still being written costs nothing here.
+ */
+export function projectBases(replies: { id: string; text: string }[]): Map<string, ProjectFile[] | undefined> {
+  const bases = new Map<string, ProjectFile[] | undefined>();
+  let current: ProjectFile[] | undefined;
+  replies.forEach((r, i) => {
+    bases.set(r.id, current);
+    if (i === replies.length - 1) return;
+    let known = after.get(r.id);
+    if (!known || known.text !== r.text || known.base !== current) {
+      known = { text: r.text, base: current, files: parseProject(r.text, false, current)?.files };
+      after.set(r.id, known);
+      if (after.size > 400) after.delete(after.keys().next().value as string);
+    }
+    if (known.files) current = known.files;
+  });
+  return bases;
+}
+
+export function extractProject(markdown: string, live = true, messageId?: string, base?: ProjectFile[]): string {
+  const parsed = parseProject(markdown, live, base);
+  if (!parsed) return markdown;
+  const { files: unique, interrupted, failed, spans } = parsed;
   // One project per reply: its key stays the same from the first line to the last, so the card and the panel keep their place.
   const key = messageId ? "m" + messageId.replace(/[^\w-]/g, "") : keyFor(unique);
   // A project that has just started being written opens in the side panel by itself, once.
   if (live && !projects.has(key) && typeof window !== "undefined" && window.matchMedia(WIDE).matches) {
     queueMicrotask(() => openPanel(key));
   }
-  projects.set(key, { files: unique, interrupted });
+  projects.set(key, { files: unique, interrupted, failed });
   if (projects.size > 40) projects.delete(projects.keys().next().value as string);
 
   let out = "";
@@ -436,6 +518,7 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
   const entry = pages.find((f) => /(^|\/)index\.html?$/.test(f.path))?.path ?? pages[0]?.path ?? "";
   const complete = files.length > 0 && files.every((f) => f.done);
   const interrupted = project?.interrupted ?? false;
+  const failed = project?.failed ?? 0;
   const design = isDesign(files);
   // A React, Next.js or other built project is shown as files; only plain web pages run in the preview.
   const built = needsBuild(files);
@@ -564,6 +647,11 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
           {interrupted && (
             <span className="ml-1 text-xs text-amber-600 dark:text-amber-400 truncate" role="status" title="The reply stopped before every file was finished. Ask again to get the full version.">
               Stopped early
+            </span>
+          )}
+          {failed > 0 && complete && !interrupted && (
+            <span className="ml-1 text-xs text-amber-600 dark:text-amber-400 truncate" role="status" title="tatAI described a change to text that is not in the files, so that part was left as it was. Ask for the change again.">
+              {failed === 1 ? "1 change was not applied" : `${failed} changes were not applied`}
             </span>
           )}
           <div className="ml-auto flex items-center gap-0.5 shrink-0">
