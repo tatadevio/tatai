@@ -6,7 +6,7 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: "/",
-        disallow: ["/admin", "/api/", "/settings"],
+        disallow: ["/admin", "/api/", "/settings", "/plugins"],
       },
     ],
     sitemap: "https://www.tatai.cloud/sitemap.xml",

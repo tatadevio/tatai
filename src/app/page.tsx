@@ -13,7 +13,7 @@ import {
   Sparkles, BrainCircuit, Mic, MicOff, Volume2, Video, VideoOff, PhoneOff,
   ThumbsUp, ThumbsDown, RefreshCw, Share2,
   MoreHorizontal, Pin, Pencil, Trash2, Link,
-  FolderPlus, Folder, ChevronRight, SquarePen, Images, ChevronsUpDown, Download, ArrowUp, ArrowDown, Square } from "lucide-react";
+  FolderPlus, Folder, ChevronRight, SquarePen, Images, Puzzle, ChevronsUpDown, Download, ArrowUp, ArrowDown, Square } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { TataILogo } from "@/components/Logo";
@@ -1550,6 +1550,13 @@ export default function Home() {
           >
             <Images className="w-4 h-4 flex-shrink-0" />
             Library
+          </button>
+          <button
+            onClick={() => { router.push("/plugins"); closeSidebarOnMobile(); }}
+            className="w-full flex items-center gap-2.5 px-3 h-9 rounded-[10px] text-[14px] text-neutral-800 dark:text-white/85 hover:bg-neutral-200/60 dark:hover:bg-white/[0.06] transition-colors text-left"
+          >
+            <Puzzle className="w-4 h-4 flex-shrink-0" />
+            Plugins
           </button>
         </nav>
 
