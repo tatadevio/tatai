@@ -32,9 +32,10 @@ function ModalContent({
 
   async function createOrder() {
     setError("");
+    const idToken = await user!.getIdToken();
     const res = await fetch("/api/paypal/create-order", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
       body: JSON.stringify({ plan }),
     });
     const data = await res.json();

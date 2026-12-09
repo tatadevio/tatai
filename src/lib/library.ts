@@ -60,6 +60,13 @@ function writeLocal(items: Creation[]) {
 
 const savedThisSession = new Set<string>();
 
+/**
+ * How long a creation must stay unchanged before it is kept. While a reply is
+ * still being written, a project looks finished for a moment between two files;
+ * waiting stops those half-built versions from being saved as separate items.
+ */
+export const SETTLE_MS = 5000;
+
 export async function saveCreation(item: Omit<Creation, "createdAt">) {
   if (savedThisSession.has(item.id)) return;
   savedThisSession.add(item.id);

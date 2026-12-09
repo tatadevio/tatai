@@ -10,6 +10,11 @@ export async function POST(req: Request) {
   const refused = tooLarge(req, MAX_AUDIO_BYTES + 64 * 1024) ?? (await spendGuard(req, "stt", { perUser: 120, perGuest: 20 }));
   if (refused) return refused;
 
+  // Anything that is not an uploaded recording is the caller's mistake, not a server failure.
+  if (!/multipart\/form-data|application\/x-www-form-urlencoded/i.test(req.headers.get("content-type") ?? "")) {
+    return NextResponse.json({ error: "No audio file" }, { status: 400 });
+  }
+
   try {
     const formData = await req.formData();
     const audio = formData.get("audio");

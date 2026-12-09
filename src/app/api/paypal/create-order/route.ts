@@ -1,10 +1,18 @@
-import { APP_URL, PAYPAL_BASE, PLANS, getAccessToken, type PlanBilling } from "@/lib/paypal";
+import { APP_URL, PAYPAL_BASE, PLANS, getAccessToken, getFirebaseUser, type PlanBilling } from "@/lib/paypal";
+import { rateLimit } from "@/lib/guard";
 
 /**
  * One-time payment for a prepaid Pro period (1 month / 1 year, no auto-renewal).
  * Used until PayPal billing plans are configured — see create-subscription.
  */
 export async function POST(req: Request) {
+  // Only a signed-in person can start a payment (the payment is credited to their account),
+  // and not endlessly: each call creates an order on the PayPal account.
+  const user = await getFirebaseUser(req);
+  if (!user) return Response.json({ error: "unauthorized" }, { status: 401 });
+  if (!(await rateLimit(`paypal-order:${user.uid}`, 20, 3600))) {
+    return Response.json({ error: "rate_limited" }, { status: 429 });
+  }
   try {
     let billing: PlanBilling = "monthly";
     try {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { creationId, saveCreation } from "@/lib/library";
+import { creationId, saveCreation, SETTLE_MS } from "@/lib/library";
 import { Copy, Check, Code2, Download, Eye, X, ExternalLink, Loader2, Maximize2 } from "lucide-react";
 
 function downloadFile(content: string, lang: string) {
@@ -49,7 +49,10 @@ function PageArtifact({ code }: { code: string }) {
   const lines = code.split("\n").length;
   // Keep finished pages in the library.
   useEffect(() => {
-    if (complete) void saveCreation({ id: creationId("page", code), kind: "page", title, html: code });
+    if (!complete) return;
+    // Wait: if more files follow, this page becomes part of a project and is saved as that instead.
+    const timer = setTimeout(() => void saveCreation({ id: creationId("page", code), kind: "page", title, html: code }), SETTLE_MS);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [complete]);
   const tab = (active: boolean) =>

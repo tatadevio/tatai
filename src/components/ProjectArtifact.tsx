@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { creationId, saveCreation } from "@/lib/library";
+import { creationId, saveCreation, SETTLE_MS } from "@/lib/library";
 import { EditCanvas, useEdits } from "@/components/EditCanvas";
 import { Check, ChevronLeft, ChevronRight, Code2, Copy, Download, ExternalLink, Eye, FileCode2, LayoutGrid, Loader2, Maximize2, Minus, MousePointerClick, PanelRight, Plus, X } from "lucide-react";
 
@@ -471,11 +471,14 @@ export function ProjectArtifact({ id, mode = "auto" }: { id: string; mode?: "aut
   useEffect(() => {
     // A project that was cut short is shown, but not kept in the library.
     // Nor is one that cannot be previewed: the library opens creations as live pages.
-    if (complete && !interrupted && !built) {
+    if (!(complete && !interrupted && !built)) return;
+    // Only once the files have stopped changing: more files may still be on their way.
+    const timer = setTimeout(() => {
       onComplete?.({ title, files });
       const plain = files.map(({ path, lang, code }) => ({ path, lang, code }));
       void saveCreation({ id: creationId("site", plain.map((f) => f.path + f.code).join("\n")), kind: "site", title, files: plain });
-    }
+    }, SETTLE_MS);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [complete, interrupted, id]);
 
