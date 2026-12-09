@@ -19,6 +19,7 @@ import remarkGfm from "remark-gfm";
 import { TataILogo } from "@/components/Logo";
 import { CodeBlock } from "@/components/CodeBlock";
 import { QuestionCard } from "@/components/QuestionCard";
+import { SharePageButton } from "@/components/SharePageButton";
 import { ImageCard, VideoCard, setMediaAuth, setMediaSignIn } from "@/components/MediaCard";
 import { ProjectArtifact, extractProject, openPanel, usePanel } from "@/components/ProjectArtifact";
 import { setLibraryAuth } from "@/lib/library";
@@ -220,7 +221,9 @@ function MessageActions({ text, onRegenerate, isLast, sessionId, getMessages }: 
           <RefreshCw className="w-3.5 h-3.5" />
         </button>
       )}
-      <button onClick={share} title="Share" className={btn} disabled={sharing}>
+      {/* This reply alone, as a clean page for someone else. The next button shares the whole chat. */}
+      {text.trim().length >= 20 && <SharePageButton text={text} className={`${btn} inline-flex items-center gap-1.5`} />}
+      <button onClick={share} title="Share the whole chat" className={btn} disabled={sharing}>
         {shared ? <Check className="w-3.5 h-3.5 text-green-500" /> : sharing ? <span className="w-3.5 h-3.5 border border-current border-t-transparent rounded-full animate-spin inline-block" /> : <Share2 className="w-3.5 h-3.5" />}
       </button>
     </div>
@@ -1973,6 +1976,18 @@ export default function Home() {
                             <div className="bg-neutral-100 dark:bg-ink-750 text-neutral-900 dark:text-white/90 rounded-3xl px-4 py-2.5 text-[15px] leading-[1.6] whitespace-pre-wrap max-w-[85%]">
                               {textContent}
                             </div>
+                          );
+                        })()}
+                        {/* A long message is usually a document: it can be shared as a page too. */}
+                        {(() => {
+                          const longText = m.parts.filter(p => p.type === "text").map(p => p.type === "text" ? p.text : "").join("").trim();
+                          if (longText.length < 600) return null;
+                          return (
+                            <SharePageButton
+                              text={longText}
+                              label
+                              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-neutral-400 dark:text-white/35 hover:text-neutral-700 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-white/[0.07] transition-colors"
+                            />
                           );
                         })()}
                       </div>

@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { TataILogo } from "@/components/Logo";
 import { ArrowLeft, Copy, Check } from "lucide-react";
+import { DocView } from "./DocView";
 
 interface Message { role: "user" | "assistant"; content: string; parts?: { type: string; text?: string }[]; }
 
@@ -17,12 +18,18 @@ export default function SharePage() {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [doc, setDoc] = useState<{ content: string; title: string; createdAt?: number } | null>(null);
 
   useEffect(() => {
     fetch(`/api/share?id=${id}`)
       .then(r => r.json())
       .then(data => {
         if (data.error) { setNotFound(true); return; }
+        // A single document shared as a page, not a whole conversation.
+        if (data.kind === "doc" && typeof data.content === "string") {
+          setDoc({ content: data.content, title: data.title ?? "Shared page", createdAt: data.createdAt });
+          return;
+        }
         setMessages(data.messages ?? []);
         setTitle(data.title ?? "Shared Chat");
       })
@@ -45,10 +52,12 @@ export default function SharePage() {
   if (notFound) return (
     <div className="min-h-screen bg-ink-900 flex flex-col items-center justify-center gap-4 text-white/50">
       <TataILogo className="w-12 h-12" />
-      <p className="text-lg">Chat not found or has expired</p>
+      <p className="text-lg">This shared link was not found or has expired</p>
       <button onClick={() => router.push("/")} className="text-sm text-brand-400 hover:underline">Go to tatAI →</button>
     </div>
   );
+
+  if (doc) return <DocView id={id} {...doc} />;
 
   return (
     <div className="min-h-screen bg-ink-900 text-white flex flex-col">

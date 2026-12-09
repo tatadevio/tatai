@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getRedis } from "@/lib/redis";
-import { spendGuard, tooLarge } from "@/lib/guard";
+import { getCaller, spendGuard, tooLarge } from "@/lib/guard";
 
 const MAX_MESSAGES = 200;
 const MAX_CHARS = 400_000;
@@ -12,6 +12,25 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
+
+    // One document (a reply or a long message) shared as a page of its own.
+    if (typeof body?.document === "string") {
+      const content = body.document.trim();
+      if (content.length < 20) return NextResponse.json({ error: "Nothing to share" }, { status: 400 });
+      if (content.length > MAX_CHARS) return NextResponse.json({ error: "This text is too long to share" }, { status: 413 });
+      const heading = content.match(/^#{1,2}\s+(.+)$/m)?.[1];
+      const firstLine = content.split("\n").find((l: string) => l.trim())?.replace(/^[#>*\-\s]+/, "") ?? "";
+      const docTitle = (heading ?? firstLine).replace(/[*_`]/g, "").trim().slice(0, 120) || "Shared page";
+      const store = getRedis();
+      if (!store) return NextResponse.json({ error: "Storage not configured" }, { status: 503 });
+      const docId = randomBytes(12).toString("base64url");
+      // The signed-in person who shares a page can later see who is reading it.
+      const caller = await getCaller(req);
+      const owner = caller && caller !== "invalid" ? caller.uid : "";
+      await store.set(`share:${docId}`, JSON.stringify({ kind: "doc", content, title: docTitle, createdAt: Date.now(), ...(owner ? { owner } : {}) }), { ex: 60 * 60 * 24 * 90 }); // 90 days
+      return NextResponse.json({ id: docId, url: `/share/${docId}`, title: docTitle });
+    }
+
     if (!Array.isArray(body?.messages) || body.messages.length === 0 || body.messages.length > MAX_MESSAGES) {
       return NextResponse.json({ error: "No messages" }, { status: 400 });
     }
@@ -53,7 +72,9 @@ export async function GET(req: NextRequest) {
     const data = await redis.get(`share:${id}`);
     if (!data) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-    return NextResponse.json(typeof data === "string" ? JSON.parse(data) : data);
+    const shared = (typeof data === "string" ? JSON.parse(data) : data) as Record<string, unknown>;
+    delete shared.owner; // who shared it is not part of the page
+    return NextResponse.json(shared);
   } catch (e) {
     console.error("Share read error:", e);
     return NextResponse.json({ error: "Couldn't load this shared chat" }, { status: 500 });
