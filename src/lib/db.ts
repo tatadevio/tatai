@@ -337,6 +337,7 @@ export async function deleteUserData(uid: string) {
   try {
     const { disconnect, PLUGIN_IDS } = await import("@/lib/plugins");
     await Promise.all(PLUGIN_IDS.map((id) => disconnect(uid, id).catch(() => {})));
+    await (await import("@/lib/connectors")).removeAllConnectors(uid);
   } catch (e) {
     console.error("Plugin disconnect on account delete failed:", uid, e);
   }

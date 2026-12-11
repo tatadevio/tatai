@@ -137,7 +137,7 @@ function key(): Buffer | null {
   return createHash("sha256").update(`tatai-plugins:${secret}`).digest();
 }
 
-function seal(text: string): string {
+export function seal(text: string): string {
   const k = key();
   if (!k) throw new Error("plugins_not_configured");
   const iv = randomBytes(12);
@@ -146,7 +146,7 @@ function seal(text: string): string {
   return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url");
 }
 
-function unseal(sealed: string): string | null {
+export function unseal(sealed: string): string | null {
   const k = key();
   if (!k) return null;
   try {
